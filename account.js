@@ -105,6 +105,15 @@ if (!api.enabled) {
 // It loads when someone signs in. A small note in this browser ("was signed in") starts it early
 // for students who come back already signed in, so their data is not slower to arrive.
 const HINT = 'pewe-signed-in';
+// Removes this account's copy from this browser: every saved key that ends with the account's ID
+// (words, scores, videos, in each language), and the remembered name.
+function forgetThisBrowser(uid) {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+    keys.filter((k) => uid && k.endsWith(':' + uid)).concat([ACCT, HINT]).forEach((k) => localStorage.removeItem(k));
+  } catch (e) { /* ignore */ }
+}
 const FS_URL = `https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`;
 let fsModule = null;
 const loadFirestore = () => (fsModule = fsModule || import(FS_URL).catch((e) => { fsModule = null; throw e; }));
@@ -144,6 +153,7 @@ async function start() {
   };
   // Saves one tool's data for the language being practised.
   const put = async (field, value) => {
+    if (api.deleting) return;
     await firestore();
     const base = { name: displayName(), email: api.user.email || '', lastActive: F.serverTimestamp() };
     const data = isEs() ? { ...base, es: { [field]: value } } : { ...base, ...(field === 'dict' ? value : { [field]: value }) };
@@ -232,11 +242,13 @@ async function start() {
           ${!pw && g ? '<p class="acct-note">Add a password to sign in with your email too.</p>' : ''}
         </div>
         <button type="button" class="btn ghost small acct-out">Sign out</button>
+        <div class="acct-foot"><a href="${window.__peweBase || ''}privacy/">Privacy and your data</a> · <button type="button" class="link acct-del">Delete my data</button></div>
       </div>`;
     const btn = slot.querySelector('.me'), menu = slot.querySelector('.acct-menu');
     btn.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute('aria-expanded', String(!menu.hidden)); };
     document.addEventListener('click', (e) => { if (!slot.contains(e.target)) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
     slot.querySelector('.acct-out').onclick = () => api.signOut();
+    slot.querySelector('.acct-del').onclick = () => { menu.hidden = true; openDelete(); };
     const pwBtn = slot.querySelector('.acct-pw');
     if (pwBtn) pwBtn.onclick = () => { menu.hidden = true; openPassword(); };
   }
@@ -347,6 +359,93 @@ async function start() {
     });
   }
 
+  // ---------- delete my data ----------
+  // Deletes the student's document (all words, scores and videos, English and Spanish), this browser's copy,
+  // and the sign-in account itself. Firebase asks for a fresh sign-in first (Google, or the password).
+  let del;
+  function openDelete() {
+    if (!api.user) return;
+    if (!del) buildDelete();
+    const g = hasGoogle(), pw = hasPassword();
+    del.querySelector('.x-email').textContent = api.user.email || displayName();
+    del.querySelector('.x-pass').hidden = !pw;
+    del.querySelector('.x-pass-hint').textContent = g ? 'Or leave it empty and confirm with Google.' : '';
+    del.querySelector('.x-form').reset();
+    del.querySelector('.x-form').hidden = false;
+    del.querySelector('.x-done').hidden = true;
+    xmsg('');
+    del.showModal();
+  }
+  api.openDelete = openDelete;
+  function xmsg(text, ok) {
+    const el = del.querySelector('.d-msg');
+    el.textContent = text;
+    el.className = 'd-msg' + (ok ? ' ok' : text ? ' err' : '');
+  }
+  function buildDelete() {
+    del = document.createElement('dialog');
+    del.className = 'auth-dialog';
+    del.innerHTML = `
+      <button type="button" class="d-close" aria-label="Close">✕</button>
+      <h2 class="d-title">Delete my data</h2>
+      <form class="d-form x-form" novalidate>
+        <p class="hint">This deletes the account <b class="x-email"></b> and everything saved in it:</p>
+        <ul class="x-list">
+          <li>your words, sentences and libraries,</li>
+          <li>your scores and daily progress,</li>
+          <li>your Shadowing videos and sentences,</li>
+          <li>in English and in Spanish, on every device.</li>
+        </ul>
+        <p class="hint"><b>This cannot be undone.</b> Your teacher will no longer see you on the Teacher page.</p>
+        <label class="x-pass">Your password, to confirm<input name="pass" type="password" autocomplete="current-password"><span class="x-pass-hint muted"></span></label>
+        <label class="p-show"><input type="checkbox" name="sure" required> I understand. Delete everything.</label>
+        <div class="d-msg" aria-live="polite"></div>
+        <button type="submit" class="btn danger d-submit">Delete my data</button>
+      </form>
+      <div class="x-done" hidden>
+        <p class="d-msg ok">Your data and your account are deleted.</p>
+        <button type="button" class="btn primary d-submit x-ok">Done</button>
+      </div>`;
+    document.body.appendChild(del);
+    const close = () => del.close();
+    del.querySelector('.d-close').onclick = close;
+    del.addEventListener('click', (e) => { if (e.target === del) close(); });
+    // after deleting, start the page again so nothing from the old account stays on screen
+    del.querySelector('.x-ok').onclick = () => location.reload();
+    del.addEventListener('close', () => { if (!del.querySelector('.x-done').hidden) location.reload(); });
+    const f = del.querySelector('.x-form');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const user = auth.currentUser;
+      if (!user) return xmsg('Please sign in first.');
+      if (!f.sure.checked) return xmsg('Please tick the box to confirm.');
+      const pass = f.pass.value;
+      if (!pass && !hasGoogle()) return xmsg('Please type your password.');
+      const submit = f.querySelector('.d-submit');
+      submit.disabled = true;
+      try {
+        // 1. prove it is really you (asked first, so nothing is half deleted)
+        if (pass) await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, pass));
+        else { xmsg('Please confirm with Google in the window that opens…', true); await confirmWithGoogle(); }
+        xmsg('Deleting…', true);
+        // 2. stop the pages from saving again, then delete the saved data
+        api.deleting = true;
+        await firestore();
+        await F.deleteDoc(userDoc());
+        // 3. this browser's copy (both languages)
+        forgetThisBrowser(user.uid);
+        // 4. the sign-in account
+        await A.deleteUser(user);
+        f.hidden = true;
+        del.querySelector('.x-done').hidden = false;
+      } catch (err) {
+        api.deleting = false;
+        xmsg(friendly(err));
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
   // ---------- sign-in dialog ----------
   let dlg;
   function openDialog() {
@@ -401,6 +500,7 @@ async function start() {
       <button type="button" class="d-close" aria-label="Close">✕</button>
       <h2 class="d-title">Sign in</h2>
       <p class="hint">Sign in to save your words and scores to your account, on any device.</p>
+      <p class="hint small-print">What is saved, and how to delete it: <a href="${window.__peweBase || ''}privacy/" target="_blank">Privacy</a>.</p>
       <button type="button" class="btn google">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.8 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
         Continue with Google

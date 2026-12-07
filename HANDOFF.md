@@ -69,14 +69,17 @@ Every page loads `style.css?v=…`, `site.js?v=…`, `account.js?v=…`, `app.js
 ## Done on 2026-12-02/03 (ChatGPT's review, "batches")
 1. Removed "More soon"; accessible tabs; guests no longer load Firestore; Wrangler updated (0 audit warnings).
 2. Home layout A + welcome line + link previews (owner's picks: A, 2, Y).
-3. Privacy page + "Delete my data" button: **skipped for now by the owner**.
+3. Privacy page (`privacy/`, linked from every footer, the sign-in dialog and the account menu) + "Delete my data" (account menu and privacy page: confirm with password or Google, then delete the student's document, this browser's copy, and the sign-in account). Test: `tests/privacy.mjs`.
 4. No page jumps while loading (top bar early, fallback font); checks on GitHub; Firebase rules written (owner to publish); caption fair-use limit.
 7. Reading aloud on iPhone (`site.js`, iPhone/iPad only): stop only when something plays, wait 250 ms after a stop before speaking, unlock the voice on the first tap, resume before speaking, retry once with the iPhone's own voice if nothing starts in 2 s, and a one-time "No sound? silent mode" tip (`.sound-tip`). Test: `tests/iphone-sound.mjs`. Not yet confirmed on the owner's real iPhone.
 6. Microphone on iPhone: shared `PEWE_HEAR` / `PEWE_MIC_HELP` in `site.js` (partial results kept, stops by itself, clear iPhone messages such as "Enable Dictation"). Used by Vocabulary and Pronunciation "Say a word/sentence"; Shadowing and Pronunciation recorders ask for partial results. Not yet confirmed on the owner's real iPhone.
 5. Shadowing timing from the speech + fix-it box (owner's request).
+8. Sync (2026-12-06): the live Firebase rules (from 18 Nov) refused `vocab` and `es`, so Vocabulary and all Spanish data never synced. Owner published the new rules on 2026-12-06. Now: a red "Not saved to your account" notice when any save is refused (`account.js` put/saveWarn, `tests/save-warning.mjs`); Vocabulary fetches the account when the page comes back into view, every save fetches and combines first, and deletions leave a `{ gone }` mark in `words` (sentences: key `~s:<text>`) so they reach other devices (`tests/sync.mjs`).
 
 ## Open items
-- Owner: publish `firestore.rules` (`docs/firebase-and-cloudflare.md`).
+- Firebase rules are published by hand: whenever the site saves a new field, the owner must republish `firestore.rules`.
+- Owner: open Vocabulary once in Spanish on the desktop to upload the Spanish words.
+- Only Vocabulary combines before saving; Pronunciation, Shadowing and Dictation still save their own copy (a word added on another device in the same minute could be overwritten).
 - Not tested on a real Spanish video that has both caption kinds.
 - Not done (ChatGPT ideas judged not worth it now): splitting big JS files, minifying, analytics.
 

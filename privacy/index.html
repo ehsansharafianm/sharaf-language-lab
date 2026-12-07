@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy and your data</title>
+  <meta name="description" content="What Sharaf Language Lab saves, where, and how to delete it.">
+  <link rel="canonical" href="https://ehsansharafianm.github.io/sharaf-language-lab/privacy/">
+  <meta name="theme-color" content="#e9eef4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1424" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg?v=20261201a" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=DM+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="../style.css?v=20261206c">
+  <script src="../site.js?v=20261208a"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><h1>Privacy and your data</h1></div>
+  </header>
+
+  <main class="privacy">
+    <div class="card">
+      <h2>In short</h2>
+      <ul>
+        <li>The site is free. There are <b>no ads</b>, <b>no tracking</b> and <b>no analytics</b>.</li>
+        <li>You can use every tool <b>without an account</b>. Then your work stays in this browser only.</li>
+        <li>If you sign in, your work is also saved in your account, so you can use it on your other devices, and your teacher can see your progress.</li>
+        <li>You can <b>delete everything</b> at any time (see the bottom of this page).</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>What is saved</h2>
+      <table>
+        <tr><th>Your account</th><td>Your name and email address (from Google, or the ones you type when you make an account), the date you joined and the last day you practised.</td></tr>
+        <tr><th>Your practice</th><td>The words and sentences you add, their meanings, your scores and your daily progress. In Shadowing, the YouTube videos you open and their sentences. Kept separately for English and Spanish.</td></tr>
+        <tr><th>Not saved</th><td>Recordings of your voice. Passwords (Google's sign-in service keeps them, the site never sees them). Anything about you besides the above.</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Where it is kept, and who can see it</h2>
+      <ul>
+        <li><b>In this browser</b> (its own storage on your device): a copy of your practice, so the site works quickly and without an account.</li>
+        <li><b>In your account</b>, if you sign in: Google Firebase keeps your account and your practice. Only <b>you</b> and <b>your teacher</b> can read it. Your teacher sees your name, email, words and scores on the Teacher page.</li>
+        <li>Nobody else can read it, and it is never sold or shared.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>Other services the site uses</h2>
+      <p>To do its work, the site asks a few outside services. They receive only what they need, never your name or email:</p>
+      <table>
+        <tr><th>Your browser's voice and microphone</th><td>Reading words aloud, and hearing what you say. On iPhone this is Apple's speech service, on Chrome it is Google's. Your browser asks your permission before the microphone is used.</td></tr>
+        <tr><th>Google Fonts</th><td>The letters the site is written in.</td></tr>
+        <tr><th>LanguageTool</th><td>Checks the spelling of a word you write in Add word (gets that word).</td></tr>
+        <tr><th>Free Dictionary API and MyMemory</th><td>Suggest the meaning of a word you add (get that word).</td></tr>
+        <tr><th>YouTube</th><td>Plays the videos you choose in Shadowing.</td></tr>
+        <tr><th>Cloudflare</th><td>Fetches the captions of a YouTube video for Shadowing (gets the video's address).</td></tr>
+        <tr><th>Hugging Face</th><td>Only if you use "Make captions from the sound" in Shadowing: the speech-to-text model is downloaded once. The sound is turned into text on your device and never leaves it.</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Delete your data</h2>
+      <p id="pvSignedIn" hidden>You are signed in as <b id="pvWho"></b>. <b>Delete my data</b> deletes your account and everything saved in it, in English and Spanish, on every device. It cannot be undone.</p>
+      <p id="pvGuest">You are not signed in. Your practice is saved only in this browser. To delete an account, sign in first.</p>
+      <div class="pv-actions">
+        <button type="button" class="btn danger" id="pvDelete" hidden>Delete my data</button>
+        <button type="button" class="btn ghost" id="pvForget">Delete what is saved in this browser</button>
+        <span id="pvForgetDone" class="muted" aria-live="polite"></span>
+      </div>
+      <p class="small-print">"Delete what is saved in this browser" removes the words, scores and settings kept on this device, for guests and accounts alike. Your account, if you have one, is not changed.</p>
+    </div>
+
+    <p class="small-print center">Questions about your data? Ask your teacher, Ehsan. · Last updated 6 December 2026.</p>
+  </main>
+
+  <footer class="foot"><a class="home-link" href="../">Sharaf Language Lab</a> · Privacy</footer>
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    function paint() {
+      var P = window.PEWE, user = P && P.user;
+      $('pvSignedIn').hidden = !user; $('pvDelete').hidden = !user; $('pvGuest').hidden = !!user;
+      if (user) $('pvWho').textContent = user.email || user.displayName || 'your account';
+    }
+    document.addEventListener('pewe-auth', paint);
+    $('pvDelete').addEventListener('click', function () { if (window.PEWE && window.PEWE.openDelete) window.PEWE.openDelete(); });
+    // the site's own keys in this browser (practice in both languages, theme, language, tips); signing in is kept
+    var MINE = /^(dictation-practice-v1|pronunciation-v1|shadowing-v1|vocab-v1|pewe-)/;
+    $('pvForget').addEventListener('click', function () {
+      if (!confirm('Delete the words, scores and settings saved in this browser?')) return;
+      var keys = [];
+      for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+      keys.filter(function (k) { return MINE.test(k) || /^shadow/.test(k); }).forEach(function (k) { localStorage.removeItem(k); });
+      $('pvForgetDone').textContent = 'Done: this browser has forgotten your practice.';
+    });
+    paint();
+  })();
+  </script>
+  <script type="module" src="../account.js?v=20261206b"></script>
+</body>
+</html>
