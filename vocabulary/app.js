@@ -45,11 +45,29 @@
     try { localStorage.setItem(storeKey, JSON.stringify(db)); } catch (e) { /* ignore */ }
     if (window.PEWE && window.PEWE.user && cloudOK) { clearTimeout(cloudTimer); cloudTimer = setTimeout(flushCloud, 1500); }
   }
-  function flushCloud() {
+  // The account keeps one copy for all devices. Before saving, fetch it and combine it with this device's copy,
+  // so words added on another device in the meantime are never overwritten.
+  let flushing = false, flushAgain = false;
+  async function flushCloud() {
     clearTimeout(cloudTimer); cloudTimer = null;
-    if (window.PEWE && window.PEWE.user && cloudOK && window.PEWE.saveVocab) window.PEWE.saveVocab(db).catch((e) => console.warn('Cloud save failed', e));
+    if (!(window.PEWE && window.PEWE.user && cloudOK && window.PEWE.saveVocab)) return;
+    if (flushing) { flushAgain = true; return; }
+    flushing = true;
+    try {
+      const cloud = await window.PEWE.load();
+      if (cloud && cloud.vocab) takeCloud(cloud.vocab);
+      await window.PEWE.saveVocab(db);
+    } catch (e) { console.warn('Cloud save failed', e); } finally {
+      flushing = false;
+      if (flushAgain) { flushAgain = false; flushCloud(); }
+    }
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && cloudTimer) flushCloud(); });
+  // Deleting a word or sentence leaves a small mark in "words" ({ gone: time }), so the deletion reaches the
+  // other devices instead of the word coming back from them. Adding it again later ({ re: time }) wins over the mark.
+  const stamp = (v) => Math.max((v && v.last) || 0, (v && v.gone) || 0, (v && v.re) || 0);
+  const sentKey = (t) => '~s:' + plain(t);
+  const MARK_DAYS = 120; // marks older than this are dropped
   function merge(a, b) {
     const out = { words: JSON.parse(JSON.stringify(a.words || {})), mine: (a.mine || []).map((w) => ({ ...w })), sents: (a.sents || []).map((x) => ({ ...x })), days: JSON.parse(JSON.stringify(a.days || {})) };
     (b.sents || []).forEach((x) => {
@@ -59,9 +77,11 @@
     });
     Object.entries(b.words || {}).forEach(([k, v]) => {
       const x = out.words[k];
-      if (!x || (v.last || 0) > (x.last || 0)) out.words[k] = { ...v, right: Math.max(v.right || 0, (x || {}).right || 0), wrong: Math.max(v.wrong || 0, (x || {}).wrong || 0) };
+      if (!x || stamp(v) > stamp(x)) out.words[k] = v.gone || !x || x.gone ? { ...v } : { ...v, right: Math.max(v.right || 0, x.right || 0), wrong: Math.max(v.wrong || 0, x.wrong || 0) };
     });
     (b.mine || []).forEach((w) => { if (!out.mine.some((x) => plain(x.es) === plain(w.es))) out.mine.push({ ...w }); });
+    out.mine = out.mine.filter((w) => !(out.words[w.es] || {}).gone);
+    out.sents = out.sents.filter((x) => !(out.words[sentKey(x.text)] || {}).gone);
     Object.entries(b.days || {}).forEach(([k, v]) => {
       const d = out.days[k] || (out.days[k] = {});
       ['tries', 'correct', 'score', 'newWords'].forEach((f) => { d[f] = Math.max(d[f] || 0, v[f] || 0); });
@@ -74,7 +94,7 @@
     if (user) {
       storeKey = STORE_KEY + ':' + user.uid;
       let cloud = null;
-      try { cloud = await window.PEWE.load(); cloudOK = true; } catch (err) { console.warn('Could not load account data', err); }
+      try { cloud = await window.PEWE.load(); cloudOK = true; lastPull = Date.now(); } catch (err) { console.warn('Could not load account data', err); }
       db = merge(merge((cloud && cloud.vocab) || { words: {}, mine: [], sents: [], days: {} }, load(storeKey)), load(STORE_KEY));
       try { localStorage.removeItem(STORE_KEY); } catch (err) { /* ignore */ }
       save();
@@ -82,6 +102,41 @@
     } else { storeKey = STORE_KEY; db = load(storeKey); }
     refresh();
   });
+  // Words added on another device: when this page comes back into view (another tab, another app, the phone
+  // unlocked), fetch the account again and add what is new. At most every 15 seconds. A practice round in progress
+  // (Learn, Flashcards, Quiz, a sentence review) is left alone; the new words are there for the next round.
+  let lastPull = 0, pulling = false;
+  async function pullCloud() {
+    if (!(window.PEWE && window.PEWE.user && cloudOK) || pulling || Date.now() - lastPull < 15000) return;
+    pulling = true; lastPull = Date.now();
+    try {
+      const cloud = await window.PEWE.load();
+      // if this device has something the account does not, send the combined copy back
+      if (cloud && cloud.vocab && takeCloud(cloud.vocab) !== 'same') save();
+    } catch (e) { console.warn('Could not fetch new words', e); } finally { pulling = false; }
+  }
+  // Combines the account's copy into this device's copy, and redraws what is safe to redraw.
+  // Returns 'same' if nothing changed here and the account already has everything.
+  function takeCloud(v) {
+    const sig = (d) => JSON.stringify([d.mine.map((m) => m.es + '|' + (m.en || '')), d.sents.map((x) => x.text + '|' + (x.tries || 0)), Object.keys(d.words).sort().map((k) => k + stamp(d.words[k])), d.days[todayKey()] || null]);
+    const next = merge(db, v);
+    const cloudHad = { words: v.words || {}, mine: v.mine || [], sents: v.sents || [], days: v.days || {} }; // the account's copy as it is
+    const same = sig(next) === sig(cloudHad);
+    if (sig(next) === sig(db)) return same ? 'same' : 'mine-newer';
+    db = next;
+    try { localStorage.setItem(storeKey, JSON.stringify(db)); } catch (e) { /* ignore */ }
+    if (window.PEWE_LOG) window.PEWE_LOG('vocabulary: new words from the account');
+    updateChip();
+    if (curTab === 'library') renderMine();
+    if (curTab === 'mine') renderToday();
+    if (curTab === 'sents' && $('sRun').classList.contains('hidden') && $('sDone').classList.contains('hidden')) renderSents();
+    if (curTab === 'cards' && !$('cTopic').closest('.hidden')) fillTopicSelect($('cTopic'));
+    if (curTab === 'quiz' && !$('qTopic').closest('.hidden')) fillTopicSelect($('qTopic'));
+    return same ? 'updated' : 'mine-newer';
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullCloud(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) pullCloud(); });
+  window.addEventListener('focus', () => pullCloud());
   function day() { const k = todayKey(); return db.days[k] || (db.days[k] = { tries: 0, correct: 0, score: 0, newWords: 0 }); }
   function updateChip() { $('chipScore').textContent = (db.days[todayKey()] || {}).score || 0; }
   const stat = (w) => db.words[w.es] || (db.words[w.es] = { box: 0, right: 0, wrong: 0, last: 0 });
@@ -216,7 +271,7 @@
     else if (act === 'del') {
       const own = db.mine.some((m) => m.es === w.es);
       if (!confirm(`Remove “${w.es}” from your library?`)) return;
-      db.mine = db.mine.filter((m) => m.es !== w.es); delete db.words[w.es]; save(); renderMine();
+      db.mine = db.mine.filter((m) => m.es !== w.es); db.words[w.es] = { gone: Date.now() }; save(); renderMine();
     }
   }
 
@@ -596,6 +651,7 @@
     const entry = { es, en, added: todayKey() };
     if (!ES && pendingPron) { entry.ipa = pendingPron.ipa; entry.syl = pendingPron.syllables.map((x) => (x.gap ? { gap: true } : { text: x.text, stress: x.stress })); }
     db.mine.push(entry);
+    if ((db.words[es] || {}).gone) db.words[es] = { box: 0, right: 0, wrong: 0, last: 0, re: Date.now() };
     topic = 'mine'; topicPicked = false; // Learn opens on My library
     ['cTopic', 'qTopic'].forEach((id) => { delete $(id).dataset.picked; });
     const d = day();
@@ -696,6 +752,7 @@
       if (db.sents.some((x) => plain(x.text) === plain(text))) { had++; return; }
       const it = { id: sid(), text, en: '', added: todayKey(), tries: 0, best: 0, lastPct: null, last: 0 };
       db.sents.unshift(it); fresh.push(it); added++;
+      if ((db.words[sentKey(it.text)] || {}).gone) db.words[sentKey(it.text)] = { re: Date.now() };
     });
     save();
     $('sNew').value = '';
@@ -851,7 +908,7 @@
     if (act === 'say') SC ? SC.speak(it.text, { box: item.querySelector('.sent-text'), voice: voice(), rate: rate() }) : say(it.text);
     else if (act === 'slow') SC ? SC.speak(it.text, { box: item.querySelector('.sent-text'), voice: voice(), rate: 0.7 }) : say(it.text, true);
     else if (act === 'mine') playVoice(it.id);
-    else if (act === 'del') { if (confirm(`Delete this sentence?\n\n${it.text}`)) { db.sents = db.sents.filter((x) => x !== it); save(); renderSents(); } }
+    else if (act === 'del') { if (confirm(`Delete this sentence?\n\n${it.text}`)) { db.sents = db.sents.filter((x) => x !== it); db.words[sentKey(it.text)] = { gone: Date.now() }; save(); renderSents(); } }
     else if (act === 'go') {
       const pct = await shadowSentence(it, { box: item.querySelector('.sent-text'), go: b, mine: item.querySelector('[data-sact=mine]'), out: item.querySelector('.sent-res'), status: item.querySelector('.sent-status') });
       if (pct !== null && pct !== undefined) item.querySelector('.sent-meta').textContent = `best ${it.best}% · last ${it.lastPct}% · ${it.tries} ${it.tries === 1 ? 'try' : 'tries'}`;
@@ -928,10 +985,16 @@
   function prune() {
     const keep = new Set(db.mine.map((m) => m.es));
     let changed = false;
-    Object.keys(db.words).forEach((k) => { if (!keep.has(k)) { delete db.words[k]; changed = true; } });
+    const old = Date.now() - MARK_DAYS * 864e5;
+    Object.keys(db.words).forEach((k) => {
+      const v = db.words[k];
+      if (keep.has(k) && !v.gone) return;
+      if ((v.gone || v.re) && Math.max(v.gone || 0, v.re || 0) > old) return; // a recent deletion mark: keep it for the other devices
+      delete db.words[k]; changed = true;
+    });
     if (changed) save();
   }
   function refresh() { prune(); updateChip(); showTab(curTab); }
-  window.__peweVocabTest = { saidRight, ipaOf, wordsOf, db: () => db, splitSentences, compareSentence }; // for developer checks
+  window.__peweVocabTest = { pullSoon: () => { lastPull = 0; }, saidRight, ipaOf, wordsOf, db: () => db, splitSentences, compareSentence }; // for developer checks
   refresh();
 })();
