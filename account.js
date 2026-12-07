@@ -12,6 +12,25 @@ function emit() {
   document.dispatchEvent(new CustomEvent('pewe-auth', { detail: { user: api.user, isTeacher: api.isTeacher } }));
 }
 
+// ---------- "Not saved to your account" ----------
+// If the account refuses a save (for example the Firebase rules do not allow it), say so on the screen,
+// so it is never a silent problem. The work is still kept in this browser. A later save that works removes the notice.
+let warned = null;
+function saveWarn(err) {
+  if (!err) { if (warned) { warned.remove(); warned = null; } return; }
+  console.warn('Account save failed:', err);
+  if (warned && warned.isConnected) return;
+  const why = (err && (err.code || err.message)) || 'unknown error';
+  const box = document.createElement('div');
+  box.className = 'sound-tip save-warn';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = '<span><b>Not saved to your account.</b> Your work is saved on this device only, so your other devices will not see it. '
+    + '<small>(' + esc(why) + ')</small></span><button type="button" aria-label="Close">✕</button>';
+  box.querySelector('button').onclick = () => { box.remove(); };
+  (document.body || document.documentElement).appendChild(box);
+  warned = box;
+}
+
 function whenBar(cb) {
   if (window.__peweBar) cb(window.__peweBar);
   else document.addEventListener('pewe-bar', () => cb(window.__peweBar), { once: true });
@@ -128,7 +147,10 @@ async function start() {
     await firestore();
     const base = { name: displayName(), email: api.user.email || '', lastActive: F.serverTimestamp() };
     const data = isEs() ? { ...base, es: { [field]: value } } : { ...base, ...(field === 'dict' ? value : { [field]: value }) };
-    return F.setDoc(userDoc(), data, { merge: true });
+    try {
+      await F.setDoc(userDoc(), data, { merge: true });
+      saveWarn(null);
+    } catch (e) { saveWarn(e); throw e; }
   };
   api.save = async (db) => {
     if (!api.user) return;
