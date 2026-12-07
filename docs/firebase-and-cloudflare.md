@@ -6,6 +6,9 @@ Three short jobs that only the site owner can do, because they happen in the Fir
 
 ## 1. Publish the new Firebase safety rules (about 5 minutes)
 
+**Why it matters:** the rules published today (from 18 November) only allow Dictation, Pronunciation and Shadowing.
+Vocabulary and everything in Spanish are refused, so those stay on one device and never reach the account.
+
 **What it does:** the rules decide what the website may save in a student's account. The new rules keep everything
 that works today, and add checks: each field must be the right kind (a list, a date, a short name), with limits far
 above normal use. A broken page or a misused account can no longer fill an account with junk.
@@ -19,8 +22,11 @@ Everything the site has ever saved is allowed, so no student is locked out.
 1. Open the rules file on GitHub:
    https://github.com/ehsansharafianm/sharaf-language-lab/blob/main/firestore.rules
    and click the **Copy raw file** button (two squares, top right of the file).
-2. Open https://console.firebase.google.com and choose the project **practice-english-with-ehsan**.
-3. In the left menu, open **Firestore Database** (under *Build* or *Databases*), then the **Rules** tab at the top.
+2. Open this link (it goes straight to the right page; sign in with your Google account if asked):
+   https://console.firebase.google.com/project/practice-english-with-ehsan/firestore/databases/-default-/security/rules
+3. You should see the title **Database** and a row of tabs under it: **Data · Rules · Indexes · …**. **Rules** must be
+   underlined. (Without the link: in the left menu, click **Firestore** under *Project shortcuts*, or open
+   *Databases & Storage* → *Firestore*; then click **Rules** in that row of tabs.)
 4. Click inside the rules text, select all (**Cmd + A**), and paste (**Cmd + V**).
 5. Click **Publish**. If a red error appears, do not publish; send me a screenshot.
 
