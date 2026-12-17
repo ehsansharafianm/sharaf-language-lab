@@ -476,6 +476,13 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: .
 .contour .c-head.ok { fill: var(--good); }
 .s-text { font-weight: 500; }
 #tText, #fText, .f-edit { display: block; width: 100%; padding: 12px 14px; font: inherit; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.f-edit-note { display: block; width: 100%; margin-top: 8px; padding: 9px 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.s-note-box { margin: 10px 0 12px; }
+.s-note-field { display: block; font-weight: 600; font-size: .92rem; margin: 10px 0 6px; }
+.s-note-box .s-note-field { margin: 0; }
+.s-note-field input { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font: inherit; font-weight: 400; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.s-note-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.s-note-head .muted { font-size: .82rem; color: var(--good); }
 #tTable td:first-child { color: var(--muted); width: 2.5em; }
 .score-rows .row-acts { white-space: nowrap; text-align: right; }
 .score-rows .row-acts .btn { padding: 4px 8px; margin-left: 2px; }
@@ -670,9 +677,9 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: .
   #lTable td:nth-child(2)::before, #fTable td:nth-child(2)::before { content: "Best "; color: var(--muted); font-weight: 400; }
   #lTable td:nth-child(3)::before, #fTable td:nth-child(3)::before { content: "Last "; color: var(--muted); font-weight: 400; }
   #lTable td:nth-child(4)::before, #fTable td:nth-child(4)::before { content: "Tries "; color: var(--muted); font-weight: 400; }
-  .score-rows tr.row-detail, #fTable tr.edit-row { display: block; padding: 0 0 8px; }
-  .score-rows tr.row-detail > td, #fTable tr.edit-row > td { display: block; }
-  #fTable tr.edit-row td::before { content: none; }
+  .score-rows tr.row-detail, #lTable tr.edit-row, #fTable tr.edit-row { display: block; padding: 0 0 8px; }
+  .score-rows tr.row-detail > td, #lTable tr.edit-row > td, #fTable tr.edit-row > td { display: block; }
+  #lTable tr.edit-row td::before, #fTable tr.edit-row td::before { content: none; }
 }
 .m-preview { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
 .m-meaning { margin: 8px 0 0; font-weight: 600; font-size: .95rem; }

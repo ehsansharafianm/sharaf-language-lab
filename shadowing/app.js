@@ -23,6 +23,7 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const clean = (s) => String(s || '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+  const cleanNote = (s) => clean(s).slice(0, 300);
 
   // ---------- storage ----------
   function load(key = storeKey) {
@@ -52,7 +53,13 @@
     (b.sentences || []).forEach((s) => {
       const x = out.sentences.find((y) => key(y.text) === key(s.text));
       if (!x) out.sentences.push({ ...s });
-      else { if (s.fav) x.fav = true; x.tries = Math.max(x.tries || 0, s.tries || 0); x.best = Math.max(x.best || 0, s.best || 0); if ((s.lastAt || 0) > (x.lastAt || 0)) { x.last = s.last; x.lastAt = s.lastAt; } }
+      else {
+        if (s.fav) x.fav = true;
+        if ((s.noteAt || 0) > (x.noteAt || 0)) { x.note = s.note || ''; x.noteAt = s.noteAt; }
+        else if (!x.note && s.note) x.note = s.note;
+        x.tries = Math.max(x.tries || 0, s.tries || 0); x.best = Math.max(x.best || 0, s.best || 0);
+        if ((s.lastAt || 0) > (x.lastAt || 0)) { x.last = s.last; x.lastAt = s.lastAt; }
+      }
     });
     Object.entries(b.days || {}).forEach(([k, v]) => {
       const d = out.days[k] || (out.days[k] = {});
@@ -77,6 +84,49 @@
   function day() { const k = todayKey(); return db.days[k] || (db.days[k] = { tries: 0, correct: 0, score: 0, newWords: 0, sum: 0 }); }
   function updateChip() { $('chipScore').textContent = (db.days[todayKey()] || {}).score || 0; }
   const findSentence = (t) => db.sentences.find((s) => key(s.text) === key(t));
+  function saveNoteFor(text, note, { create = true } = {}) {
+    const val = cleanNote(note);
+    let s = findSentence(text);
+    if (!s) {
+      if (!create || !val) return null;
+      s = { id: uid(), text, note: val, noteAt: Date.now(), added: todayKey(), tries: 0, best: 0, last: null };
+      db.sentences.push(s); day().newWords++; save(); updateChip();
+      return s;
+    }
+    if ((s.note || '') === val) return s;
+    s.note = val; s.noteAt = Date.now(); save();
+    return s;
+  }
+  function wireNoteInput(input, badge, getText, onSaved) {
+    let t = null, clearBadge = null, pendingText = null, dirty = false;
+    function commit() {
+      clearTimeout(t); t = null;
+      if (!dirty) { pendingText = null; return; }
+      dirty = false;
+      const text = pendingText || getText();
+      pendingText = null;
+      if (!text) return;
+      const prev = (findSentence(text) || {}).note || '';
+      const val = cleanNote(input.value);
+      if (val === prev) return;
+      const s = saveNoteFor(text, val, { create: true });
+      if (s && onSaved) onSaved(s);
+      if (badge) {
+        badge.textContent = 'Saved ✓';
+        clearTimeout(clearBadge);
+        clearBadge = setTimeout(() => { badge.textContent = ''; }, 1600);
+      }
+    }
+    input.addEventListener('focus', () => { if (!pendingText) pendingText = getText(); });
+    input.addEventListener('input', () => { dirty = true; if (!pendingText) pendingText = getText(); clearTimeout(t); t = setTimeout(commit, 400); });
+    input.addEventListener('change', commit);
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+    return {
+      flush: commit,
+      reset: () => { clearTimeout(t); t = null; pendingText = null; dirty = false; clearTimeout(clearBadge); if (badge) badge.textContent = ''; }
+    };
+  }
 
   // ---------- words, stress and the expected melody ----------
   const FUNCTION_EN = new Set(('a an the and or but if so as at by for from in into of off on onto out over to up with about than then that this these those ' +
@@ -266,10 +316,12 @@
     if (n > MAX_WORDS) return message(`Please keep it to ${MAX_WORDS} words or fewer (now ${n}). Shorter sentences are easier to shadow well.`);
     if (n < 2) return message('Please type a whole sentence. For single words, use the Pronunciation page.');
     const text = tidy(raw);
+    const note = cleanNote($('sNote').value);
     $('sText').value = text; countWords();
     $('sMsg').classList.add('hidden');
     let s = findSentence(text);
-    if (!s) { s = { id: uid(), text, added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; save(); updateChip(); }
+    if (!s) { s = { id: uid(), text, ...(note ? { note, noteAt: Date.now() } : {}), added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; save(); updateChip(); }
+    else if (note && note !== (s.note || '')) { s.note = note; s.noteAt = Date.now(); save(); }
     open(s);
   });
   let sayBusy = false;
@@ -295,8 +347,9 @@
   });
 
   // ---------- shadowing ----------
-  let cur = null, queue = [], lastAudio = null;
+  let cur = null, queue = [], lastAudio = null, sNoteCtl = null;
   function open(s, { fromQueue = false } = {}) {
+    if (cur && sNoteCtl) sNoteCtl.flush();
     cur = s;
     if (!fromQueue) queue = [];
     $('shadow').classList.remove('hidden');
@@ -304,6 +357,8 @@
     $('sShow').innerHTML = sentenceHtml(s.text);
     const tune = expectedTune(s.text);
     $('sTune').innerHTML = `${tune.why} <b>Bold</b> = stressed.`;
+    $('sCurNote').value = s.note || '';
+    if (sNoteCtl) sNoteCtl.reset();
     $('sResult').innerHTML = ''; $('sStatus').textContent = '';
     $('sMine').classList.add('hidden');
     $('sNext').classList.toggle('hidden', !queue.length);
@@ -374,7 +429,12 @@
   let audioEl = null;
   $('sMine').addEventListener('click', () => { if (!lastAudio) return; if (audioEl) audioEl.pause(); audioEl = new Audio(lastAudio); audioEl.play().catch(() => {}); });
   // Next sentence: open it, read it, and wait for the learner to repeat it.
-  $('sNext').addEventListener('click', () => { const s = queue.shift(); if (!s) return; stopOne(); open(s, { fromQueue: true }); listenThenRepeat(); });
+  $('sNext').addEventListener('click', () => {
+    const s = queue.shift(); if (!s) return;
+    stopOne();
+    $('sText').value = s.text; $('sNote').value = s.note || ''; countWords();
+    open(s, { fromQueue: true }); listenThenRepeat();
+  });
   // ☆ / ★ on the shadowing card. The sentence must be in My sentences to be a favorite.
   function favButton() {
     const on = !!(cur && cur.fav);
@@ -384,9 +444,15 @@
   $('sFav').addEventListener('click', () => {
     if (!cur) return;
     let s = findSentence(cur.text);
-    if (!s) { s = { id: uid(), text: cur.text, added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; }
+    const note = cleanNote($('sCurNote').value);
+    if (!s) { s = { id: uid(), text: cur.text, ...(note ? { note, noteAt: Date.now() } : {}), added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; }
     s.fav = !s.fav; cur = s;
     save(); favButton();
+  });
+  sNoteCtl = wireNoteInput($('sCurNote'), $('sNoteSaved'), () => cur && cur.text, (s) => {
+    cur = s;
+    if (key($('sText').value) === key(s.text)) $('sNote').value = s.note || '';
+    favButton();
   });
 
   // ---------- comparing the words ----------
@@ -1754,6 +1820,7 @@
   window.__peweShadowTest.fix = { applyFixes, fixSentence, retime, TIMING_V };
 
   // ---- one sentence ----
+  let vNoteCtl = null;
   function showSentence() {
     const s = vid.sents[vid.i];
     $('vProgress').textContent = `Sentence ${vid.i + 1} of ${vid.sents.length}`;
@@ -1770,6 +1837,8 @@
     const f = findSentence(s.text);
     $('vFav').textContent = f && f.fav ? '★ In favorites' : '☆ Add to favorites';
     $('vFav').classList.toggle('on-fav', !!(f && f.fav));
+    $('vSentNote').value = (f && f.note) || '';
+    if (vNoteCtl) vNoteCtl.reset();
     showFix();
     renderVideoList();
   }
@@ -1783,7 +1852,7 @@
     const sel = $('vTable').querySelector('tr.sel');
     if (sel) { const box = sel.closest('.v-list'); box.scrollTop = Math.max(0, sel.offsetTop - box.clientHeight / 2); }
   }
-  function goTo(k) { cancelTry(); vid.i = Math.max(0, Math.min(vid.sents.length - 1, k)); saveVideo(); showSentence(); }
+  function goTo(k) { vNoteCtl.flush(); cancelTry(); vid.i = Math.max(0, Math.min(vid.sents.length - 1, k)); saveVideo(); showSentence(); }
   // Stops whatever is going on (speaker, recording, waiting) and puts the buttons back at once.
   function cancelTry() {
     newRun();
@@ -1822,9 +1891,11 @@
   $('vFav').addEventListener('click', () => {
     const text = vid.sents[vid.i].text;
     let s = findSentence(text);
-    if (!s) { s = { id: uid(), text, added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; }
+    const note = cleanNote($('vSentNote').value);
+    if (!s) { s = { id: uid(), text, ...(note ? { note, noteAt: Date.now() } : {}), added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; }
     s.fav = !s.fav; save(); updateChip(); showSentence();
   });
+  vNoteCtl = wireNoteInput($('vSentNote'), $('vNoteSaved'), () => vid.sents[vid.i] && vid.sents[vid.i].text);
 
   // Play the sentence, record the learner, score; with "Go on by itself", continue with the next one.
   $('vGo').addEventListener('click', () => {
@@ -1868,6 +1939,7 @@
         if (!$('vOn').checked || vid.i >= vid.sents.length - 1) break;
         for (let n = 4; n > 0 && isRun(run); n--) { $('vStatus').innerHTML = `Next sentence in <b>${n}</b>… (click the green button to stop)`; await new Promise((res2) => setTimeout(res2, 1000)); }
         if (!isRun(run)) return;
+        vNoteCtl.flush();
         vid.i++; saveVideo(); showSentence();
       }
     } finally {
@@ -1886,7 +1958,7 @@
     }
   }
 
-  // ---------- my sentences ----------
+  // ---------- my sentences & favorites ----------
   function showTab(name) {
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
@@ -1897,44 +1969,7 @@
     if (name === 'text') updateTextCount();
   }
   document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
-  function renderList() {
-    const q = key($('lSearch').value);
-    const list = db.sentences.filter((s) => !q || key(s.text).includes(q)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || String(b.added).localeCompare(String(a.added)));
-    $('lCount').textContent = `(${db.sentences.length})`;
-    $('lEmpty').classList.toggle('hidden', db.sentences.length > 0);
-    $('lPractise').classList.toggle('hidden', !db.sentences.length);
-    const cell = (v) => (v === null || v === undefined || (!v && v !== 0) ? '<td class="muted">–</td>' : `<td class="${v >= 80 ? 'acc-good' : 'acc-bad'}">${v}%</td>`);
-    $('lTable').querySelector('tbody').innerHTML = list.map((s) => `<tr data-id="${esc(s.id)}" tabindex="0"><td><div class="w s-text">${esc(s.text)}</div></td>
-      ${s.tries ? cell(s.best) : '<td class="muted">–</td>'}${s.tries ? cell(s.last) : '<td class="muted">–</td>'}<td>${s.tries || 0}</td>
-      <td class="nowrap">${starBtn(s)}<button class="del" type="button" data-del="${esc(s.id)}" title="Delete">✕</button></td></tr>`).join('');
-    const d = db.days[todayKey()] || {};
-    $('tScore').textContent = d.score || 0;
-    $('tAvg').textContent = d.tries ? Math.round((d.sum || 0) / d.tries) + '%' : '–';
-    $('tTries').textContent = d.tries || 0;
-    $('tNew').textContent = d.newWords || 0;
-  }
-  $('lSearch').addEventListener('input', renderList);
-  $('lTable').addEventListener('click', (e) => {
-    if (toggleStar(e)) { renderList(); return; }
-    const del = e.target.closest('[data-del]');
-    if (del) {
-      const s = db.sentences.find((x) => x.id === del.dataset.del);
-      if (s && confirm(`Delete this sentence?\n\n${s.text}`)) { db.sentences = db.sentences.filter((x) => x !== s); save(); renderList(); }
-      return;
-    }
-    const tr = e.target.closest('tr[data-id]');
-    if (tr) { const s = db.sentences.find((x) => x.id === tr.dataset.id); if (s) { showTab('practise'); $('sText').value = s.text; countWords(); open(s); } }
-  });
-  $('lTable').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('tr[data-id]')) e.target.click(); });
-  $('lPractise').addEventListener('click', () => {
-    if (!db.sentences.length) return;
-    queue = db.sentences.map((s) => ({ s, k: (s.tries ? (s.best || 0) / 100 : -1) + Math.random() * 0.3 })).sort((a, b) => a.k - b.k).map((x) => x.s);
-    const first = queue.shift();
-    showTab('practise'); $('sText').value = first.text; countWords();
-    open(first, { fromQueue: true });
-  });
 
-  // ---------- favorites ----------
   const starBtn = (s) => `<button class="star${s.fav ? ' on' : ''}" type="button" data-star="${esc(s.id)}" title="${s.fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${!!s.fav}">${s.fav ? '★' : '☆'}</button>`;
   // Handles a click on a ☆/★ button in a table. Returns true when it was one.
   function toggleStar(e) {
@@ -1944,43 +1979,114 @@
     if (s) { s.fav = !s.fav; save(); if (cur === s) favButton(); }
     return true;
   }
+  const matchesQuery = (s, q) => !q || key(s.text).includes(q) || key(s.note || '').includes(q);
   const favs = () => db.sentences.filter((s) => s.fav);
-  function renderFav() {
-    const q = key($('fSearch').value), all = favs();
-    // keep the order they were added in, so the learner's own list stays as they wrote it
-    const list = all.filter((s) => !q || key(s.text).includes(q));
-    $('fCount').textContent = `(${all.length})`;
-    $('fEmpty').classList.toggle('hidden', all.length > 0);
-    $('fPractise').classList.toggle('hidden', !all.length);
+
+  function openSentence(s, fromQueue = false) {
+    showTab('practise');
+    $('sText').value = s.text;
+    $('sNote').value = s.note || '';
+    countWords();
+    open(s, { fromQueue });
+  }
+  function renderSentenceTable(tableEl, list, editingId, delAttr) {
     const cell = (s, v) => (!s.tries || v === null || v === undefined ? '<td class="muted">–</td>' : `<td class="${v >= 80 ? 'acc-good' : 'acc-bad'}">${v}%</td>`);
-    $('fTable').querySelector('tbody').innerHTML = list.map((s) => s.id === favEditing
+    tableEl.querySelector('tbody').innerHTML = list.map((s) => s.id === editingId
       ? `<tr class="edit-row" data-edit="${esc(s.id)}"><td colspan="5">
           <textarea class="f-edit" rows="2" maxlength="300" aria-label="Edit the sentence">${esc(s.text)}</textarea>
+          <input class="f-edit-note" type="text" maxlength="300" value="${esc(s.note || '')}" placeholder="Note or meaning (optional)" aria-label="Edit the note">
           <div class="row" style="margin-top:6px; align-items:center">
             <button class="btn primary small" type="button" data-save="${esc(s.id)}">Save</button>
             <button class="btn ghost small" type="button" data-cancel="1">Cancel</button>
             <span class="f-edit-msg muted" aria-live="polite"></span>
           </div></td></tr>`
-      : `<tr data-id="${esc(s.id)}" tabindex="0"><td><div class="w s-text">${esc(s.text)}</div></td>
+      : `<tr data-id="${esc(s.id)}" tabindex="0"><td><div class="w s-text">${esc(s.text)}</div>${s.note ? `<div class="n">${esc(s.note)}</div>` : ''}</td>
       ${cell(s, s.best)}${cell(s, s.last)}<td>${s.tries || 0}</td>
-      <td class="nowrap"><button class="star" type="button" data-editid="${esc(s.id)}" title="Edit this sentence">✎</button>${starBtn(s)}<button class="del" type="button" data-fdel="${esc(s.id)}" title="Delete this sentence">✕</button></td></tr>`).join('');
-    const box = $('fTable').querySelector('.f-edit');
+      <td class="nowrap"><button class="star" type="button" data-editid="${esc(s.id)}" title="Edit this sentence">✎</button>${starBtn(s)}<button class="del" type="button" ${delAttr}="${esc(s.id)}" title="Delete this sentence">✕</button></td></tr>`).join('');
+    const box = tableEl.querySelector('.f-edit');
     if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
   }
-  let favEditing = null;
-  // Save an edited favorite. The scores stay with the sentence.
-  function saveEdit(id) {
-    const s = db.sentences.find((x) => x.id === id), row = $('fTable').querySelector('.edit-row');
+  function saveTableEdit(tableEl, id, clearEdit, renderFn, otherMsg) {
+    const s = db.sentences.find((x) => x.id === id), row = tableEl.querySelector('.edit-row');
     if (!s || !row) return;
     const say = (t) => { row.querySelector('.f-edit-msg').textContent = t; };
     const raw = clean(row.querySelector('.f-edit').value), n = wordsOf(raw).length;
     if (n < 2) return say('Please write a sentence of two words or more.');
     if (n > MAX_WORDS) return say(`Please keep it to ${MAX_WORDS} words or fewer (now ${n}).`);
     const text = tidy(raw), other = findSentence(text);
-    if (other && other !== s) return say(other.fav ? 'This sentence is already in your favorites.' : 'This sentence is already in My sentences. Star it there instead.');
+    if (other && other !== s) return say(otherMsg(other));
+    const note = cleanNote(row.querySelector('.f-edit-note').value);
     s.text = text;
-    favEditing = null; save(); renderFav();
-    if (cur === s) open(s);
+    if (note !== (s.note || '')) { s.note = note; s.noteAt = Date.now(); }
+    clearEdit(); save(); renderFn();
+    if (cur === s) { if (sNoteCtl) sNoteCtl.reset(); $('sText').value = s.text; $('sNote').value = s.note || ''; countWords(); open(s); }
+  }
+  function bindSentenceTable(tableEl, { getEditing, setEditing, render, delAttr, delConfirm, otherMsg }) {
+    tableEl.addEventListener('click', (e) => {
+      if (toggleStar(e)) { render(); return; }
+      const del = e.target.closest(`[${delAttr}]`);
+      if (del) {
+        const s = db.sentences.find((x) => x.id === del.getAttribute(delAttr));
+        if (s && confirm(delConfirm(s))) { db.sentences = db.sentences.filter((x) => x !== s); save(); render(); }
+        return;
+      }
+      const ed = e.target.closest('[data-editid]');
+      if (ed) { setEditing(ed.dataset.editid); render(); return; }
+      const sv = e.target.closest('[data-save]');
+      if (sv) { saveTableEdit(tableEl, sv.dataset.save, () => setEditing(null), render, otherMsg); return; }
+      if (e.target.closest('[data-cancel]')) { setEditing(null); render(); return; }
+      if (e.target.closest('.edit-row')) return;
+      const tr = e.target.closest('tr[data-id]');
+      if (tr) { const s = db.sentences.find((x) => x.id === tr.dataset.id); if (s) openSentence(s); }
+    });
+    tableEl.addEventListener('keydown', (e) => {
+      if (e.target.matches('.f-edit, .f-edit-note')) {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveTableEdit(tableEl, getEditing(), () => setEditing(null), render, otherMsg); }
+        else if (e.key === 'Escape') { setEditing(null); render(); }
+        return;
+      }
+      if (e.key === 'Enter' && e.target.matches('tr[data-id]')) e.target.click();
+    });
+  }
+
+  let listEditing = null;
+  function renderList() {
+    const q = key($('lSearch').value);
+    const list = db.sentences.filter((s) => matchesQuery(s, q)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || String(b.added).localeCompare(String(a.added)));
+    $('lCount').textContent = `(${db.sentences.length})`;
+    $('lEmpty').classList.toggle('hidden', db.sentences.length > 0);
+    $('lPractise').classList.toggle('hidden', !db.sentences.length);
+    renderSentenceTable($('lTable'), list, listEditing, 'data-del');
+    const d = db.days[todayKey()] || {};
+    $('tScore').textContent = d.score || 0;
+    $('tAvg').textContent = d.tries ? Math.round((d.sum || 0) / d.tries) + '%' : '–';
+    $('tTries').textContent = d.tries || 0;
+    $('tNew').textContent = d.newWords || 0;
+  }
+  $('lSearch').addEventListener('input', renderList);
+  bindSentenceTable($('lTable'), {
+    getEditing: () => listEditing,
+    setEditing: (id) => { listEditing = id; },
+    render: renderList,
+    delAttr: 'data-del',
+    delConfirm: (s) => `Delete this sentence?\n\n${s.text}`,
+    otherMsg: () => 'This sentence is already in My sentences.'
+  });
+  $('lPractise').addEventListener('click', () => {
+    if (!db.sentences.length) return;
+    queue = db.sentences.map((s) => ({ s, k: (s.tries ? (s.best || 0) / 100 : -1) + Math.random() * 0.3 })).sort((a, b) => a.k - b.k).map((x) => x.s);
+    openSentence(queue.shift(), true);
+  });
+
+  let favEditing = null;
+  function renderFav() {
+    const q = key($('fSearch').value), all = favs();
+    // keep the order they were added in, so the learner's own list stays as they wrote it
+    const list = all.filter((s) => matchesQuery(s, q));
+    $('fCount').textContent = `(${all.length})`;
+    $('fEmpty').classList.toggle('hidden', all.length > 0);
+    $('fPractise').classList.toggle('hidden', !all.length);
+    renderSentenceTable($('fTable'), list, favEditing, 'data-fdel');
   }
   $('fSearch').addEventListener('input', renderFav);
   $('fAdd').addEventListener('click', () => {
@@ -1998,40 +2104,19 @@
     $('fMsg').textContent = `Added ${added} sentence${added === 1 ? '' : 's'} to your favorites.` + (already ? ` ${already} ${already === 1 ? 'was' : 'were'} already there.` : '');
     renderFav();
   });
-  $('fTable').addEventListener('click', (e) => {
-    if (toggleStar(e)) { renderFav(); return; }
-    const fd = e.target.closest('[data-fdel]');
-    if (fd) {
-      const s = db.sentences.find((x) => x.id === fd.dataset.fdel);
-      if (s && confirm(`Delete this sentence?\n\n${s.text}\n\nIt is removed from Favorites and My sentences, with its scores.`)) {
-        db.sentences = db.sentences.filter((x) => x !== s); save(); renderFav();
-      }
-      return;
-    }
-    const ed = e.target.closest('[data-editid]');
-    if (ed) { favEditing = ed.dataset.editid; renderFav(); return; }
-    const sv = e.target.closest('[data-save]');
-    if (sv) { saveEdit(sv.dataset.save); return; }
-    if (e.target.closest('[data-cancel]')) { favEditing = null; renderFav(); return; }
-    if (e.target.closest('.edit-row')) return;
-    const tr = e.target.closest('tr[data-id]');
-    if (tr) { const s = db.sentences.find((x) => x.id === tr.dataset.id); if (s) { showTab('practise'); $('sText').value = s.text; countWords(); open(s); } }
-  });
-  $('fTable').addEventListener('keydown', (e) => {
-    if (e.target.matches('.f-edit')) {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(favEditing); }
-      else if (e.key === 'Escape') { favEditing = null; renderFav(); }
-      return;
-    }
-    if (e.key === 'Enter' && e.target.matches('tr[data-id]')) e.target.click();
+  bindSentenceTable($('fTable'), {
+    getEditing: () => favEditing,
+    setEditing: (id) => { favEditing = id; },
+    render: renderFav,
+    delAttr: 'data-fdel',
+    delConfirm: (s) => `Delete this sentence?\n\n${s.text}\n\nIt is removed from Favorites and My sentences, with its scores.`,
+    otherMsg: (other) => (other.fav ? 'This sentence is already in your favorites.' : 'This sentence is already in My sentences. Star it there instead.')
   });
   $('fPractise').addEventListener('click', () => {
     const all = favs();
     if (!all.length) return;
     queue = all.map((s) => ({ s, k: (s.tries ? (s.best || 0) / 100 : -1) + Math.random() * 0.3 })).sort((a, b) => a.k - b.k).map((x) => x.s);
-    const first = queue.shift();
-    showTab('practise'); $('sText').value = first.text; countWords();
-    open(first, { fromQueue: true });
+    openSentence(queue.shift(), true);
   });
 
   offerResume();
@@ -2040,7 +2125,11 @@
     if ($('tab-list').classList.contains('active')) renderList();
     if ($('tab-fav').classList.contains('active')) renderFav();
     renderVideoLib();
-    if (cur) { cur = findSentence(cur.text) || cur; favButton(); }
+    if (cur) { cur = findSentence(cur.text) || cur; favButton(); if (document.activeElement !== $('sCurNote')) $('sCurNote').value = cur.note || ''; }
+    if (!$('vRun').classList.contains('hidden') && vid.sents[vid.i] && document.activeElement !== $('vSentNote')) {
+      const f = findSentence(vid.sents[vid.i].text);
+      $('vSentNote').value = (f && f.note) || '';
+    }
   }
   if (!SR) $('sSay').classList.add('hidden');
   fillVoices();

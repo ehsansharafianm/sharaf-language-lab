@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=DM+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="../style.css?v=20261206c">
+  <link rel="stylesheet" href="../style.css?v=20261216a">
   <script src="../site.js?v=20261208a"></script>
 </head>
 <body>
@@ -53,6 +53,9 @@
         <form id="sForm" autocomplete="off">
           <textarea id="sText" rows="2" maxlength="160" placeholder="e.g. Could you tell me where the station is?" data-ph-es="p. ej. ¿Me puedes decir dónde está la estación?"></textarea>
           <div class="s-count muted"><span id="sCount">0</span> / <span id="sMax">20</span> words</div>
+          <label class="s-note-field">Note or meaning <span class="opt">(optional)</span>
+            <input id="sNote" type="text" maxlength="300" placeholder="What it means or why you added it">
+          </label>
           <div class="row" style="margin-top:6px">
             <button id="sAdd" class="btn primary" type="submit">Add sentence</button>
             <button id="sSay" class="btn mic-btn say-btn" type="button">🎙️ Say a sentence</button>
@@ -64,6 +67,12 @@
       <div id="shadow" class="card hidden">
         <div id="sShow" class="s-show" aria-live="off"></div>
         <p id="sTune" class="hint"></p>
+        <div class="s-note-box">
+          <label class="s-note-field">
+            <span class="s-note-head">Note <span id="sNoteSaved" class="muted" aria-live="polite"></span></span>
+            <input id="sCurNote" type="text" maxlength="300" placeholder="Add what it means or why you saved it">
+          </label>
+        </div>
 
         <div id="voiceSlotOne"><div id="voiceBox">
         <div class="voice-row">
@@ -263,6 +272,12 @@
           <label class="check slow-check"><input type="checkbox" id="vSlow"> 🐢 Slow (0.75×)</label>
           <label class="check slow-check"><input type="checkbox" id="vOn"> Auto next</label>
         </div>
+        <div class="s-note-box">
+          <label class="s-note-field">
+            <span class="s-note-head">Note <span id="vNoteSaved" class="muted" aria-live="polite"></span></span>
+            <input id="vSentNote" type="text" maxlength="300" placeholder="Add what this sentence means or why you saved it">
+          </label>
+        </div>
         <details id="vFixBox" class="v-fix">
           <summary>Timing off? Fix this sentence</summary>
           <div class="v-fix-rows">
@@ -304,7 +319,7 @@
           </table>
         </div>
         <div class="row"><button id="lPractise" class="btn primary" type="button">Practise my sentences</button></div>
-        <p class="hint">Click a sentence to practise it.</p>
+        <p class="hint">Click a sentence to practise it. ✎ edit · ★ favorite · ✕ delete</p>
       </div>
       <div class="card">
         <h2>Today</h2>
@@ -349,7 +364,7 @@
 
   <footer class="foot"><a class="home-link" href="../">Sharaf Language Lab</a> · Shadowing Practice · <a href="../privacy/">Privacy</a></footer>
   <script src="../spanish.js?v=20261120a"></script>
-  <script src="app.js?v=20261207d"></script>
+  <script src="app.js?v=20261216a"></script>
   <script type="module" src="../account.js?v=20261206b"></script>
 </body>
 </html>

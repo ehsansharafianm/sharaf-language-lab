@@ -135,7 +135,7 @@ function showStudent(id) {
       <thead><tr><th>Sentence</th><th>Best</th><th>Last</th><th>Tries</th><th>Added</th></tr></thead>
       <tbody>${shad.map((x) => {
         const c = (v) => (x.tries ? `<td class="${v >= 80 ? 'acc-good' : 'acc-bad'}">${v || 0}%</td>` : '<td>–</td>');
-        return `<tr><td><div class="w">${esc(x.text)}</div></td>${c(x.best)}${c(x.last)}<td>${x.tries || 0}</td><td>${esc(x.added || '')}</td></tr>`;
+        return `<tr><td><div class="w">${esc(x.text)}</div>${x.note ? `<div class="n">${esc(x.note)}</div>` : ''}</td>${c(x.best)}${c(x.last)}<td>${x.tries || 0}</td><td>${esc(x.added || '')}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<p class="muted">No shadowing sentences yet.</p>'}`;
   el.classList.remove('hidden');
   $('tClose').onclick = () => { openId = null; el.classList.add('hidden'); render(); };
