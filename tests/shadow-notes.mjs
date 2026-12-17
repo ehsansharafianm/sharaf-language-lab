@@ -62,6 +62,10 @@ await p.type('#sText', 'I could really use a hand right now');
 await p.type('#sNote', 'Polite way to ask for help');
 await p.click('#sAdd');
 await until(p, () => !document.getElementById('shadow').classList.contains('hidden'));
+check('Form shows confirmation after adding sentence',
+  await p.$eval('#sAddedMsg', (el) => !el.classList.contains('hidden') && el.textContent.includes('Added to My sentences')));
+check('Practice card shows confirmation banner after adding sentence',
+  await p.$eval('#sOpenNotice', (el) => !el.classList.contains('hidden') && el.textContent.includes('Added to My sentences')));
 check('Practice card shows the note entered in Add a sentence',
   await p.$eval('#sCurNote', (el) => el.value) === 'Polite way to ask for help');
 
@@ -105,10 +109,12 @@ await replaceText(p, '#fSearch', '');
 check('Favorites inline edit updates the note',
   await p.$eval('#fTable tbody tr td:first-child .n', (el) => el.textContent) === 'Saved for work meetings');
 
-// 6. Click row to practise -> note is loaded on both form and practice card
+// 6. Click row to practise -> note is loaded on both form and practice card (no "Added" banner)
 await p.click('#fTable tbody tr[data-id]');
 check('Clicking Favorites row opens practice card with saved note',
   await p.$eval('#sCurNote', (el) => el.value) === 'Saved for work meetings');
+check('Opening an existing sentence from Favorites hides the Added banner',
+  await p.$eval('#sOpenNotice', (el) => el.classList.contains('hidden')));
 
 // 7. Shadow a video: add a note to sentence 1, immediately click Next without blurring first
 await p.click('.tab[data-tab="video"]');

@@ -483,6 +483,12 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: .
 .s-note-field input { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font: inherit; font-weight: 400; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
 .s-note-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .s-note-head .muted { font-size: .82rem; color: var(--good); }
+.s-added {
+  margin-top: 10px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--good); background: var(--good-bg); color: var(--good);
+  font-weight: 600; font-size: .95rem;
+}
+#shadow .s-added { margin: 0 0 12px; }
 #tTable td:first-child { color: var(--muted); width: 2.5em; }
 .score-rows .row-acts { white-space: nowrap; text-align: right; }
 .score-rows .row-acts .btn { padding: 4px 8px; margin-left: 2px; }

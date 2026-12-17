@@ -291,7 +291,7 @@
     $('sCount').parentElement.classList.toggle('over', n > MAX_WORDS);
   }
   $('sMax').textContent = MAX_WORDS;
-  $('sText').addEventListener('input', () => { countWords(); $('sMsg').classList.add('hidden'); });
+  $('sText').addEventListener('input', () => { countWords(); $('sMsg').classList.add('hidden'); $('sAddedMsg').classList.add('hidden'); });
   function tidy(t) {
     t = clean(t);
     if (!t) return t;
@@ -319,10 +319,20 @@
     const note = cleanNote($('sNote').value);
     $('sText').value = text; countWords();
     $('sMsg').classList.add('hidden');
-    let s = findSentence(text);
-    if (!s) { s = { id: uid(), text, ...(note ? { note, noteAt: Date.now() } : {}), added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; save(); updateChip(); }
-    else if (note && note !== (s.note || '')) { s.note = note; s.noteAt = Date.now(); save(); }
-    open(s);
+    let s = findSentence(text), notice = '';
+    if (!s) {
+      s = { id: uid(), text, ...(note ? { note, noteAt: Date.now() } : {}), added: todayKey(), tries: 0, best: 0, last: null };
+      db.sentences.push(s); day().newWords++; save(); updateChip();
+      notice = '✓ Added to My sentences.';
+    } else if (note && note !== (s.note || '')) {
+      s.note = note; s.noteAt = Date.now(); save();
+      notice = '✓ Already in My sentences · note updated.';
+    } else {
+      notice = '✓ Already in My sentences — ready to practise.';
+    }
+    $('sAddedMsg').textContent = notice;
+    $('sAddedMsg').classList.remove('hidden');
+    open(s, { notice });
   });
   let sayBusy = false;
   $('sSay').addEventListener('click', async () => {
@@ -348,11 +358,14 @@
 
   // ---------- shadowing ----------
   let cur = null, queue = [], lastAudio = null, sNoteCtl = null;
-  function open(s, { fromQueue = false } = {}) {
+  function open(s, { fromQueue = false, notice = '' } = {}) {
     if (cur && sNoteCtl) sNoteCtl.flush();
     cur = s;
     if (!fromQueue) queue = [];
     $('shadow').classList.remove('hidden');
+    $('sOpenNotice').textContent = notice;
+    $('sOpenNotice').classList.toggle('hidden', !notice);
+    if (!notice) $('sAddedMsg').classList.add('hidden');
     $('voiceSlotOne').appendChild($('voiceBox'));
     $('sShow').innerHTML = sentenceHtml(s.text);
     const tune = expectedTune(s.text);
