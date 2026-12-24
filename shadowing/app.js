@@ -207,7 +207,7 @@
   $('voiceSel').addEventListener('change', () => { try { localStorage.setItem(VOICE_KEY, $('voiceSel').value); } catch (e) { /* ignore */ } });
 
   // Reads the sentence, lighting up each word as it is spoken. Resolves when the voice has finished.
-  function speak(text, box = '#sShow') {
+  function speak(text, box = '#sShow', rate = 0) {
     return new Promise((resolve) => {
       if (!canSpeak || !text) return resolve(0);
       speechSynthesis.cancel();
@@ -215,7 +215,7 @@
       const v = usVoices().find((x) => x.name === $('voiceSel').value) || usVoices()[0];
       if (v) u.voice = v;
       u.lang = L.bcp;
-      u.rate = $('slowBox').checked ? 0.7 : 0.95;
+      u.rate = rate || ($('slowBox').checked ? 0.7 : 0.95);
       const spans = [...document.querySelectorAll(box + ' .sw')];
       const mark = (i) => spans.forEach((s) => s.classList.toggle('now', +s.dataset.s <= i && i < +s.dataset.e));
       u.onboundary = (e) => { if (e.name === 'word' || e.name === undefined) mark(e.charIndex); };
@@ -1080,12 +1080,46 @@
     });
     return ytReady;
   }
+  // What is known about the video in the player: proven = we have seen the chosen video itself (not an ad) obey a jump,
+  // len = its length as the player reports it, err = YouTube's error number when it cannot be played here.
+  const STOPPED = 5; // YouTube's number for "the player had a problem", for example when it stops sending the video after a far jump
+  let real = { proven: false, len: 0, err: 0 };
   async function makePlayer(id) {
+    real = { proven: false, len: 0, err: 0 };
+    showBlocked(0);
     await loadYT();
     if (yt) { yt.cueVideoById(id); return; }
-    await new Promise((resolve) => {
-      yt = new YT.Player('vPlayer', { videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1, cc_load_policy: 0 }, events: { onReady: resolve } });
+    await new Promise((resolve, reject) => {
+      const late = setTimeout(() => reject(new Error('YouTube player did not answer')), 20000);
+      yt = new YT.Player('vPlayer', { videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1, cc_load_policy: 0 },
+        events: { onReady: () => { clearTimeout(late); resolve(); }, onError: (e) => {
+          real.err = (e && e.data) || STOPPED;
+          if (real.err !== STOPPED) showBlocked(real.err); // STOPPED is not final: playPart starts the video again
+        } } });
     });
+  }
+  // The line under the video while an ad is playing or the video is not running yet ('' hides it).
+  let noted = '';
+  function waitNote(text) {
+    const el = $('vWait');
+    if (text === noted) return;
+    noted = text; el.textContent = text;
+    el.classList.toggle('hidden', !text);
+  }
+  // YouTube says this video cannot be played here: say why at once, and offer a way to go on. (0 hides the box; -1: no player)
+  function showBlocked(code) {
+    const el = $('vBlocked');
+    el.classList.toggle('hidden', !code);
+    if (!code) { el.innerHTML = ''; return; }
+    const why = code === 101 || code === 150 ? 'The owner of this video does not allow it to be played on other websites.'
+      : code === 100 ? 'This video was removed from YouTube, or it is private.'
+        : code === -1 ? 'The YouTube player did not load. Check your internet connection; some networks and ad blockers also stop it.'
+          : code === STOPPED ? 'YouTube stopped sending this video. Press the button again to try once more.'
+            : 'YouTube could not play this video here.';
+    el.innerHTML = `<b>⚠️ ${why}</b><span>You can still practise its sentences with the computer voice.</span>
+      <span class="row"><button type="button" class="btn listen-btn small" id="vUseVoice">🗣️ Use the computer voice</button>
+      <a class="btn ghost small" href="https://www.youtube.com/watch?v=${esc(vid.id)}" target="_blank" rel="noopener">Open on YouTube</a></span>`;
+    $('vUseVoice').onclick = () => { $('vVoice').checked = true; $('vVoice').dispatchEvent(new Event('change')); };
   }
   // Every action that uses the player (Speaker, Play then repeat, a row's ▶) gets its own number.
   // Starting a new action, Previous, Next or Stop changes the number, so an older action stops quietly
@@ -1095,45 +1129,138 @@
   function pausePlayer() { try { if (yt && yt.pauseVideo) yt.pauseVideo(); } catch (e) { /* ignore */ } }
 
   // Plays from..to, then pauses. Resolves true when the part has played (or the learner paused it),
-  // false when it was stopped or the video did not start.
+  // false when it was stopped or the video cannot be played.
+  //
+  // Ads: YouTube may show an ad before or in the middle of the video, in the same player. The ad may play, but it must
+  // never count as the sentence. YouTube has no "this is an ad" signal, so the page looks for the chosen video itself:
+  //  - another video ID, or another length than the video has, is an ad;
+  //  - an ad ignores a jump. So before the first sentence, and after anything unusual, the page asks for a small jump back
+  //    (the sound is off for that moment). Only when the clock really goes back is it the video.
+  // Until then it waits, without a time limit, and says so; then the sentence plays from its start by itself.
+  // If an ad comes in the middle of a sentence, the whole sentence is played again after it.
+  //
+  // Sometimes YouTube stops sending the video (it loads for ever, or gives error 5), mostly after a jump far ahead.
+  // Then the page loads the video again at this sentence, up to 3 times.
+  const AD_NOTE = '📺 An ad is playing. Your sentence starts by itself right after it.';
   function playPart(from, to, run) {
     return new Promise((resolve) => {
-      if (!yt || !yt.seekTo) return resolve(false);
+      if (!yt || !yt.seekTo || (real.err && real.err !== STOPPED)) return resolve(false);
+      showBlocked(0);
       if (canSpeak) speechSynthesis.cancel();
       if (audioEl) audioEl.pause();
+      const me = real, id = vid.id;
       const rate = $('vSlow').checked ? 0.75 : 1;
       yt.setPlaybackRate(rate);
       // After a jump YouTube sometimes starts a little before the asked time: the sound is off from the jump until
       // the sentence begins, so the end of the sentence before is never heard. (A video the learner muted stays muted.)
+      // Ads keep their sound.
       let hush = false;
       const userMuted = (() => { try { return !!(yt.isMuted && yt.isMuted()); } catch (e) { return false; } })();
       const sound = (on) => { if (userMuted || hush === !on) return; try { if (on) yt.unMute(); else yt.mute(); } catch (e) { /* ignore */ } hush = !on; };
-      const done = (v) => { sound(true); resolve(v); };
+      const length = () => { try { return (yt.getDuration && yt.getDuration()) || 0; } catch (e) { return 0; } };
+      const foreign = () => { // surely not the chosen video
+        try { const d = yt.getVideoData && yt.getVideoData(); if (d && d.video_id && d.video_id !== id) return true; } catch (e) { /* ignore */ }
+        const len = length();
+        return me.len > 0 && len > 0 && Math.abs(len - me.len) > 3;
+      };
+      let tick = 0;
+      const done = (v) => { clearInterval(tick); sound(true); waitNote(''); resolve(v); };
+      const t00 = Date.now();
+      let playing = false;       // the sentence itself is running
+      let proof = !me.proven;    // a jump has to be seen before it counts
+      let since = t00;           // waiting since
+      let seekAt = t00, missed = 0, ad = false, quiet = true;
+      let runFrom = null;        // where the clock was when it came inside the sentence
+      let test = null, testAfter = 0; // the small jump: { t, len }
+      let last = null, lastAt = t00, movedAt = t00, pausedAt = 0;
+      const ask = () => { seekAt = Date.now(); yt.seekTo(from, true); };
+      const back = (isAd) => { playing = false; proof = true; since = Date.now(); runFrom = null; test = null; testAfter = 0; missed = 0; ad = isAd; quiet = false; pausedAt = 0; sound(true); };
+      let reloads = 0;
+      const reload = () => { // false when it has been tried enough
+        if (reloads >= 3 || !yt.loadVideoById) return false;
+        reloads++; me.err = 0; me.proven = false;
+        playing = false; proof = true; runFrom = null; test = null; testAfter = 0; missed = 0; ad = false; quiet = true; last = null; pausedAt = 0;
+        since = seekAt = movedAt = Date.now();
+        sound(false);
+        waitNote('The video stopped loading. Starting it again at your sentence…');
+        yt.loadVideoById({ videoId: id, startSeconds: Math.max(0, from) });
+        return true;
+      };
       sound(false);
-      yt.seekTo(from, true); yt.playVideo();
-      const startBy = Date.now() + 12000, endBy = (to - from) / rate * 1000 + 4000;
-      let started = 0;
-      const tick = setInterval(() => {
-        if (!isRun(run)) { clearInterval(tick); return done(false); } // a newer action owns the player now
-        const t = yt.getCurrentTime(), st = yt.getPlayerState();
-        if (st === 1 && t < from - 0.08 && t > from - 3) sound(false); else if (t >= from - 0.08) sound(true);
-        if (!started) {
-          // Right after a jump the player can still report the old time, so only count it as started
-          // once it is really playing inside this sentence.
-          if (st === 1 && t >= from - 1.5 && t < to) started = Date.now();
-          else if (Date.now() > startBy) { clearInterval(tick); pausePlayer(); done(false); }
+      if (me.err) { if (!reload()) return done(false); } else { ask(); yt.playVideo(); }
+      tick = setInterval(() => {
+        if (!isRun(run)) return done(false); // a newer action owns the player now
+        if (me.err && me.err !== STOPPED) return done(false);
+        const now = Date.now(), t = yt.getCurrentTime() || 0, st = yt.getPlayerState();
+        if (me.err || (st === 3 && now - movedAt > 6000)) { if (reload()) return; me.err = STOPPED; showBlocked(STOPPED); return done(false); }
+        const step = last == null ? 0 : t - last;
+        const ahead = step - (now - lastAt) / 1000 * rate > 1.5; // further than the time that passed
+        const broke = last != null && (step < -0.15 || ahead); // the clock jumped
+        if (last == null || Math.abs(step) > 0.001) movedAt = now;
+        last = t; lastAt = now;
+
+        if (!playing) {
+          if (now - t00 > 600000) return done(false);
+          if (foreign()) { ad = true; proof = true; runFrom = null; test = null; sound(true); waitNote(AD_NOTE); return; }
+          if (broke) { runFrom = null; quiet = true; if (st === 1) sound(false); } // perhaps the video is back: no sound until we know
+          if (test && st === 1) {
+            if (t < test.t - 0.15) { // the clock went back: it is the video
+              const same = Math.abs(length() - test.len) <= 1;
+              test = null;
+              if (same && t >= from - 3 && t < to) { me.proven = true; me.len = length() || me.len; proof = false; since = now; }
+            } else if (t > test.t + 1) { test = null; ad = true; quiet = false; testAfter = now + 1500; sound(true); } // it took no notice: an ad
+          } else if (st === 1 && t >= from - 1.5 && t < to) {
+            if (!proof) {
+              playing = true; pausedAt = 0; ad = false; waitNote('');
+              sound(t >= from - 0.08);
+              return;
+            }
+            if (runFrom == null || runFrom > t) runFrom = t;
+            if (t - runFrom >= 0.35 && now >= testAfter) { test = { t, len: length() }; if (quiet) sound(false); ask(); }
+          } else if (st === 1) {
+            runFrom = null;
+            // running, but somewhere else: ask for the sentence again. A clock that takes no notice twice is an ad's.
+            if (t < from - 1.5) proof = true;
+            if (now - seekAt > 700) { quiet = false; sound(true); } // the jump did nothing: most likely an ad, and ads keep their sound
+            if (now - seekAt > 1500) { missed++; if (missed >= 2) ad = true; ask(); }
+          } else if (st === 0 || st === 5) { if (now - seekAt > 1500) { ask(); yt.playVideo(); } } // an ad or the video ended
+          const waited = now - since;
+          if (waited > 4000) proof = true;
+          if (ad) { waitNote(AD_NOTE); if (!test && !quiet) sound(true); }
+          else if (waited > 4000) {
+            sound(true);
+            waitNote(st === 3 ? 'The video is loading…' : 'The video is not running yet. If an ad is playing, your sentence starts after it. If you see ▶ on the video, click it once.');
+          }
           return;
         }
-        if (t >= to - 0.12 || st === 0 || st === 2 || Date.now() - started > endBy) { // stop a moment early: pausing takes a little time
+
+        // the sentence is running
+        if (foreign() || step < -1 || ahead || t < from - 3) return back(true); // an ad came in between
+        if (st === 1) { pausedAt = 0; if (t >= from - 0.08) sound(true); }
+        if (st === 0 && t < to - 1 && !(me.len && t >= me.len - 1.5)) return back(true);
+        if (st === 2) { if (!pausedAt) pausedAt = now; } // the learner paused it: their turn
+        else if (now - movedAt > 2500 && t < to - 0.12) return back(false); // stuck: loading, or an ad
+        if (t >= to - 0.12 || st === 0 || (pausedAt && now - pausedAt > 250)) { // stop a moment early: pausing takes a little time
           clearInterval(tick); pausePlayer();
-          // wait until the player has really stopped, so the recording never hears the video
-          const until = Date.now() + 800;
-          const settle = setInterval(() => {
-            if (!isRun(run) || yt.getPlayerState() !== 1 || Date.now() > until) { clearInterval(settle); done(isRun(run)); }
+          // wait until the player has really stopped, so the recording never hears the video (or an ad that starts just now)
+          let again = Date.now() + 800;
+          tick = setInterval(() => {
+            if (!isRun(run)) return done(false);
+            if (yt.getPlayerState() !== 1) return done(true);
+            if (Date.now() > again) { again = Date.now() + 1000; waitNote('📺 An ad is playing. Your turn comes right after it.'); sound(true); pausePlayer(); }
           }, 20);
         }
       }, 40);
     });
+  }
+  // One sentence: from the video, or read by the computer voice when the learner chose that (no video, no ads).
+  async function playSentence(k, run) {
+    const s = vid.sents[k];
+    if (!$('vVoice').checked) return playPart(s.start, s.end, run);
+    if (!canSpeak) return false;
+    if (audioEl) audioEl.pause();
+    await speak(s.text, '#vShow', $('vSlow').checked ? 0.7 : 0.95);
+    return isRun(run);
   }
 
   // ---- time ranges and parts of long videos ----
@@ -1607,7 +1734,7 @@
     showSentence();
     const pb = makeBusy($('vPartBusy'), ['Loading the video player…']);
     pb.start(0, `${vid.sents.length} sentences are ready. `);
-    try { await makePlayer(id); } catch (err) { pb.end(); $('vStatus').textContent = 'The YouTube player could not load. Check your internet connection.'; return; }
+    try { await makePlayer(id); } catch (err) { pb.end(); showBlocked(-1); return; }
     pb.end();
     // a pasted transcript has no title: take the real one from the player
     if (vid.title === 'YouTube video') {
@@ -1870,6 +1997,7 @@
   function cancelTry() {
     newRun();
     if (mic) mic.stop();
+    if (canSpeak && $('vVoice').checked) speechSynthesis.cancel();
     pausePlayer();
     resetGo();
   }
@@ -1882,8 +2010,7 @@
   // Speaker: plays one sentence from the video. Stops a try that is going on.
   async function playOnly(k) {
     cancelTry();
-    const s = vid.sents[k];
-    await playPart(s.start, s.end, newRun());
+    await playSentence(k, newRun());
   }
   // Previous / Next go to the sentence, play it from the video, then record the learner (like "Play, then repeat").
   $('vPrev').addEventListener('click', () => { goTo(vid.i - 1); playThenRepeat(); });
@@ -1901,6 +2028,14 @@
   $('vMine').addEventListener('click', () => { if (vid.busy) cancelTry(); pausePlayer(); playAudio((vid.results[vid.i] || {}).audio); });
   $('vDoneSpeak').addEventListener('click', () => { if (mic) mic.stop(); });
   $('vSlow').addEventListener('change', () => { if (yt && yt.setPlaybackRate) yt.setPlaybackRate($('vSlow').checked ? 0.75 : 1); });
+  // The computer voice instead of the video: the player is stopped and put away.
+  $('vVoice').addEventListener('change', () => {
+    cancelTry(); if (canSpeak) speechSynthesis.cancel();
+    const on = $('vVoice').checked;
+    $('vRun').classList.toggle('voice-only', on);
+    $('vPlay').textContent = on ? '▶ Listen' : '▶ Speaker';
+    $('vStatus').textContent = on ? 'The computer voice reads the sentences now. Untick it to go back to the video.' : '';
+  });
   $('vFav').addEventListener('click', () => {
     const text = vid.sents[vid.i].text;
     let s = findSentence(text);
@@ -1927,12 +2062,15 @@
         const k = vid.i, s = vid.sents[k];
         $('vResult').innerHTML = ''; $('vMine').disabled = true;
         go.textContent = '👂 Listen… (click to stop)'; $('vStatus').textContent = 'Listen to the speaker…';
-        const played = await playPart(s.start, s.end, run);
+        const played = await playSentence(k, run);
         if (!isRun(run)) return;
-        if (!played) { $('vStatus').textContent = 'The video did not start. Click ▶ on the video once, then try again.'; break; }
+        if (!played) { $('vStatus').textContent = real.err ? 'This video cannot be played here. See the box under it.' : 'The video did not start. Click ▶ on the video once, then try again.'; break; }
         go.textContent = '🎙️ Your turn! (click to stop)'; $('vStatus').innerHTML = '<b>Your turn:</b> say it now, the same way.';
         $('vDoneSpeak').classList.remove('hidden');
-        const r = await listenOnce(Math.max(3, (s.end - s.start) / ($('vSlow').checked ? 0.75 : 1)) * 2 + 4);
+        // nothing from the player (the video, or a late ad) may play while the learner speaks
+        const guard = setInterval(() => { try { if (yt && yt.getPlayerState && yt.getPlayerState() === 1) pausePlayer(); } catch (e) { /* ignore */ } }, 150);
+        let r;
+        try { r = await listenOnce(Math.max(3, (s.end - s.start) / ($('vSlow').checked ? 0.75 : 1)) * 2 + 4); } finally { clearInterval(guard); }
         if (!isRun(run)) return; // stopped while recording: forget this try
         $('vDoneSpeak').classList.add('hidden');
         if (r.error && !r.heard && micMessage(r.error)) { $('vStatus').textContent = ''; $('vResult').innerHTML = `<p class="feedback wrong">${esc(micMessage(r.error))}</p>`; break; }

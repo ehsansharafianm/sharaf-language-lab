@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=DM+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="../style.css?v=20261216b">
+  <link rel="stylesheet" href="../style.css?v=20261224a">
   <script src="../site.js?v=20261208a"></script>
 </head>
 <body>
@@ -252,6 +252,8 @@
           <button id="vPartNext" class="btn nav-btn small" type="button">Next part ▶</button>
         </div>
         <div class="video-wrap"><div id="vPlayer"></div></div>
+        <p id="vWait" class="v-wait hidden" role="status" aria-live="polite"></p>
+        <div id="vBlocked" class="v-blocked hidden" role="alert"></div>
         <div class="run-head" style="margin-top:12px">
           <span id="vProgress" class="counter"></span>
           <span id="vAuto" class="muted"></span>
@@ -273,6 +275,7 @@
         <div class="row center" style="align-items:center; margin-top:8px">
           <label class="check slow-check"><input type="checkbox" id="vSlow"> 🐢 Slow (0.75×)</label>
           <label class="check slow-check"><input type="checkbox" id="vOn"> Auto next</label>
+          <label class="check slow-check"><input type="checkbox" id="vVoice"> 🗣️ Computer voice (no video, no ads)</label>
         </div>
         <div class="s-note-box">
           <label class="s-note-field">
@@ -366,7 +369,7 @@
 
   <footer class="foot"><a class="home-link" href="../">Sharaf Language Lab</a> · Shadowing Practice · <a href="../privacy/">Privacy</a></footer>
   <script src="../spanish.js?v=20261120a"></script>
-  <script src="app.js?v=20261216b"></script>
+  <script src="app.js?v=20261224a"></script>
   <script type="module" src="../account.js?v=20261206b"></script>
 </body>
 </html>
