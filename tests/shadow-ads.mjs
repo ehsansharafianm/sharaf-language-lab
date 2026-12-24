@@ -77,6 +77,8 @@ async function open(ads) {
   await p.waitForFunction(() => window.__peweShadowTest && document.readyState === 'complete', { timeout: 20000, polling: 50 }).catch((e) => { throw new Error(`page not ready: ${e.message}; files that did not load: ${lost.join(', ')}`); }); // the page's script is ready
   await p.evaluate(() => { document.getElementById('vLink').value = 'https://www.youtube.com/watch?v=abcdefghijk'; document.getElementById('vForm').requestSubmit(); });
   await p.waitForFunction(() => !document.getElementById('vRun').classList.contains('hidden') && window.__yt, { timeout: 20000, polling: 50 });
+  // when does the page listen to the speaker (for the speaker's line in the melody chart)?
+  await p.evaluate(() => { window.__ear = {}; if (window.PEWE_MELODY) window.PEWE_MELODY.listen = async () => ({ begin() { window.__ear = { a: performance.now() }; }, end() { if (!window.__ear.b) window.__ear.b = performance.now(); }, result: async () => null }); });
   await wait(200);
   return p;
 }
@@ -93,7 +95,7 @@ async function practise(name, ads, { sentence = 0, limit = 30000, shot = '', sta
   let said = '';
   const watch = (async () => { while (Date.now() - t0 < limit && !(await p.evaluate(() => window.__mic.length).catch(() => 1))) { const n = await note(p).catch(() => ''); if (n && !said.includes(n)) { said = `${said} ${n}`.trim(); if (shot) await p.screenshot({ path: `${OUT}/${shot}` }); } await wait(150); } })();
   const recorded = await micCount(p, 1, limit); await watch;
-  const r = await p.evaluate(() => ({ log: window.__yt.log, mic: window.__mic, left: window.__yt.queue.length }));
+  const r = await p.evaluate(() => ({ log: window.__yt.log, mic: window.__mic, ear: window.__ear, left: window.__yt.queue.length }));
   if (!recorded) check(`${name}: the sentence plays and the learner is recorded`, false, await p.$eval('#vStatus', (e) => e.textContent));
   else {
     const m = r.mic[0], before = r.log.filter((x) => x.at < m.a), during = r.log.filter((x) => x.at > m.a + 60 && x.at < m.b);
@@ -102,6 +104,8 @@ async function practise(name, ads, { sentence = 0, limit = 30000, shot = '', sta
     const heard = run.filter((x) => !x.muted && x.t >= s.start - 0.1);
     check(`${name}: the whole sentence is heard, from its start, just before the recording`, heard.length > 0 && heard[0].t < s.start + 0.15 && heard.at(-1).t > s.end - 0.3, heard.length ? `heard ${heard[0].t.toFixed(2)}–${heard.at(-1).t.toFixed(2)}, sentence ${s.start.toFixed(2)}–${s.end.toFixed(2)}; ${((Date.now() - t0) / 1000).toFixed(1)} s in all` : 'nothing heard');
     check(`${name}: nothing plays while the learner speaks`, during.length === 0, `${during.length} moments`);
+    const ear = r.log.filter((x) => x.at >= r.ear.a && x.at <= r.ear.b);
+    check(`${name}: the speaker's melody is taken from this sentence only`, ear.length > 0 && !ear.some((x) => x.ad) && ear[0].t < s.start + 0.2 && ear.at(-1).t > s.end - 0.3 && r.ear.b <= m.a + 5, ear.length ? `${ear[0].t.toFixed(2)}–${ear.at(-1).t.toFixed(2)}` : 'nothing');
     if (ads.length) {
       const adLog = before.filter((x) => x.ad), loud = adLog.filter((x) => !x.muted).length;
       check(`${name}: the ad ran to its end, with its sound`, r.left === 0 && adLog.length > 0 && loud / adLog.length > 0.6, `${Math.round(100 * loud / Math.max(1, adLog.length))}% of the ad with sound`);

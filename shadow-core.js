@@ -65,7 +65,7 @@
 
   // Reads the text aloud, lighting up each word (spans .sw inside box). Resolves with the seconds it took.
   const canSpeak = 'speechSynthesis' in window;
-  function speak(text, { box = null, voice = null, rate = 0.95 } = {}) {
+  function speak(text, { box = null, voice = null, rate = 0.95, onstart = null } = {}) {
     return new Promise((resolve) => {
       if (!canSpeak || !text) return resolve(0);
       speechSynthesis.cancel();
@@ -77,6 +77,7 @@
       const lead = (clean(text).match(/^[¿¡]*/) || [''])[0].length; // ¿ ¡ are not read
       const mark = (i) => spans.forEach((s) => s.classList.toggle('now', +s.dataset.s <= i + lead && i + lead < +s.dataset.e));
       u.onboundary = (e) => { if (e.name === 'word' || e.name === undefined) mark(e.charIndex); };
+      if (onstart) u.onstart = onstart;
       const t0 = performance.now();
       let done = false;
       const end = () => { if (done) return; done = true; spans.forEach((s) => s.classList.remove('now')); resolve((performance.now() - t0) / 1000); };
@@ -201,93 +202,14 @@
     return cmp;
   }
 
-  // ---------- voice analysis: melody (pitch), liveliness, speed ----------
-  async function decode(url) {
-    const buf = await (await fetch(url)).arrayBuffer();
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Ctx();
-    try { return await ctx.decodeAudioData(buf); } finally { if (ctx.close) ctx.close(); }
-  }
-  function toMono16k(ab) {
-    const step = Math.max(1, Math.round(ab.sampleRate / 16000)), sr = ab.sampleRate / step;
-    const n = Math.floor(ab.length / step), x = new Float32Array(n), ch = ab.numberOfChannels;
-    for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < step; k++) s += d[i * step + k] || 0; x[i] += s / step / ch; } }
-    return { x, sr };
-  }
-  function pitchOf(x, start, len, sr) {
-    const minLag = Math.floor(sr / 400), maxLag = Math.floor(sr / 70);
-    if (start + len + maxLag >= x.length) return 0;
-    let e0 = 0; for (let i = 0; i < len; i++) e0 += x[start + i] * x[start + i];
-    if (e0 <= 1e-9) return 0;
-    let best = 0, bestLag = 0;
-    for (let lag = minLag; lag <= maxLag; lag++) {
-      let c = 0, e1 = 0;
-      for (let i = 0; i < len; i++) { const b = x[start + i + lag]; c += x[start + i] * b; e1 += b * b; }
-      const r = c / Math.sqrt(e0 * e1 || 1);
-      if (r > best) { best = r; bestLag = lag; }
-    }
-    return best > 0.5 ? sr / bestLag : 0;
-  }
-  function analyseSignal(x, sr) {
-    const hop = Math.round(sr * 0.02), win = Math.round(sr * 0.04);
-    const F = Math.max(0, Math.floor((x.length - win - Math.floor(sr / 70)) / hop));
-    const rms = new Float32Array(F);
-    for (let f = 0; f < F; f++) { let s = 0; for (let i = 0; i < win; i++) { const t = x[f * hop + i]; s += t * t; } rms[f] = Math.sqrt(s / win); }
-    let max = 0; rms.forEach((t) => { if (t > max) max = t; });
-    if (max < 0.003) return { quiet: true };
-    let a = 0, b = F - 1;
-    while (a < F && rms[a] < max * 0.08) a++;
-    while (b > a && rms[b] < max * 0.08) b--;
-    if (b - a < 10) return { quiet: true };
-    const pts = [];
-    for (let f = a; f <= b; f++) if (rms[f] > max * 0.12) { const p = pitchOf(x, f * hop, win, sr); if (p) pts.push({ t: (f - a) * hop / sr, hz: p }); }
-    if (pts.length < 8) return { quiet: false, seconds: (b - a) * hop / sr, pts: [], noPitch: true };
-    const hz = pts.map((p) => p.hz).sort((u, v) => u - v), med = hz[Math.floor(hz.length / 2)];
-    let st = pts.map((p) => ({ t: p.t, s: 12 * Math.log2(p.hz / med) })).filter((p) => Math.abs(p.s) < 9); // drop octave errors
-    st = st.map((p, i) => { const w = st.slice(Math.max(0, i - 2), i + 3).map((q) => q.s).sort((u, v) => u - v); return { t: p.t, s: w[Math.floor(w.length / 2)] }; });
-    const mean = st.reduce((p, q) => p + q.s, 0) / st.length;
-    const range = Math.sqrt(st.reduce((p, q) => p + (q.s - mean) * (q.s - mean), 0) / st.length);
-    // melody at the end: the last voiced stretch (about the last word), and the step into it
-    const runs = [];
-    st.forEach((p, i) => { if (!i || p.t - st[i - 1].t > 0.07) runs.push([]); runs[runs.length - 1].push(p); });
-    let last = runs.pop() || [];
-    let prev = runs.pop() || [];
-    if (last.length < 5 && prev.length) { last = prev.concat(last); prev = runs.pop() || []; }
-    const avg = (arr) => arr.reduce((p, q) => p + q.s, 0) / arr.length;
-    const n3 = Math.max(2, Math.min(4, Math.floor(last.length / 3)));
-    const inside = avg(last.slice(-n3)) - avg(last.slice(0, n3));
-    const step = prev.length >= 2 ? avg(last.slice(0, n3)) - avg(prev.slice(-n3)) : 0;
-    const endMove = inside + 0.5 * step;
-    const end = inside > 1 ? 'rise' : inside < -1 ? 'fall' : endMove > 1.5 ? 'rise' : endMove < -1.5 ? 'fall' : 'level';
-    return { seconds: (b - a) * hop / sr, pts: st, range, endMove, end };
-  }
-  async function analyse(url) { const { x, sr } = toMono16k(await decode(url)); return analyseSignal(x, sr); }
+  // ---------- voice analysis and the melody of both voices: melody.js ----------
+  const MEL = window.PEWE_MELODY, analyse = MEL.analyse;
 
-  let markerN = 0;
-  function contourSvg(a, want) {
-    const mid = 'ah' + (++markerN);
-    const W = 600, H = 120, P = 10;
-    const tMax = a.pts[a.pts.length - 1].t || 1;
-    const x = (t) => P + (W - 2 * P - 40) * (t / tMax), y = (s) => H / 2 - Math.max(-8, Math.min(8, s)) * (H / 2 - P) / 8;
-    const segs = []; let curSeg = [];
-    a.pts.forEach((p, i) => { if (i && p.t - a.pts[i - 1].t > 0.12) { segs.push(curSeg); curSeg = []; } curSeg.push(`${x(p.t).toFixed(1)},${y(p.s).toFixed(1)}`); });
-    segs.push(curSeg);
-    const ex = W - 30, ok = a.end === want;
-    const arrow = want === 'rise' ? `M${ex - 14},${H / 2 + 18} L${ex + 10},${H / 2 - 18}` : `M${ex - 14},${H / 2 - 18} L${ex + 10},${H / 2 + 18}`;
-    return `<svg class="contour" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Your voice's melody from start to end">
-      <line x1="${P}" x2="${W - 40}" y1="${H / 2}" y2="${H / 2}" class="c-mid"/>
-      ${segs.filter((s) => s.length > 1).map((s) => `<polyline points="${s.join(' ')}" class="c-line"/>`).join('')}
-      <path d="${arrow}" class="c-want${ok ? ' ok' : ''}" marker-end="url(#${mid})"/>
-      <defs><marker id="${mid}" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="c-head${ok ? ' ok' : ''}"/></marker></defs>
-    </svg>`;
-  }
-
-  // Score of one try, with the words, the melody chart and tips.
+  // Score of one try, with the words and the melody chart (speaker: what hearSpeaker's result() gave, for the speaker's line).
   // points: shown when the score is 80% or more.
-  async function scoreTry(s, heard, a, haveSR, points = 0) { // s = { text }; returns { pct, html } and saves nothing
+  async function scoreTry(s, heard, a, haveSR, points = 0, speaker = null) { // s = { text }; returns { pct, html } and saves nothing
     const tune = expectedTune(s.text);
     const toks = wordsOf(s.text);
-    const tips = [];
     let score = 0, parts = 0;
     let wordsHtml = '';
     if (haveSR) {
@@ -296,43 +218,29 @@
       parts += 5; score += 5 * (got / toks.length) * (cmp.extra > 2 ? 0.9 : 1);
       wordsHtml = `<div class="s-show small">${toks.map((w, i) => `<span class="sw ${cmp.ok[i] ? 'hit' : 'miss'}">${esc(w)}</span>`).join(' ')}</div>
         <p class="hint">I heard: “${esc(heard || '…')}”</p>`;
-      const missed = toks.filter((w, i) => !cmp.ok[i]).map(core);
-      if (!heard) tips.push('I could not understand the sentence. Listen again, then say it a bit slower and clearer.');
-      else if (missed.length) {
-        tips.push(`Words I did not hear clearly: ${missed.map((w) => `<b>${esc(w)}</b>`).join(', ')}.`);
-        if (missed.some((w) => FUNCTION.has(w))) tips.push(ES ? 'Small words (de, la, que, en…) are short and quick in Spanish, but they are still said. Join them to the next word.' : 'Small words (to, the, a, of…) are short and quick in English, but they are still said. Link them to the next word.');
-      } else tips.push('✓ All the words were clear.');
     }
-    let chart = '';
-    if (a && a.quiet) tips.push('Your recording was very quiet. Move closer to the microphone and speak up.');
-    else if (a && a.noPitch) tips.push('I could not follow your voice melody. Speak a bit louder, in a quiet place.');
+    let chart = '', problem = '';
+    if (a && a.quiet) problem = 'Your recording was very quiet. Move closer to the microphone and speak up.';
+    else if (a && a.noPitch) problem = 'I could not follow your voice melody. Speak a bit louder, in a quiet place.';
     else if (a) {
       parts += 3;
       const endOk = a.end === tune.end || (tune.soft && a.end === 'level');
       score += 3 * (endOk ? 1 : a.end === 'level' ? 0.4 : 0);
-      if (endOk) tips.push(tune.soft ? '✓ Good: your voice stayed up, so the sentence sounds unfinished, as it should.' : `✓ Good melody at the end: your voice ${tune.end === 'rise' ? 'rose ↗' : 'fell ↘'}, as it should.`);
-      else if (tune.soft) tips.push('Your voice fell here ↘, so it sounds like the end. This part goes on: keep your voice <b>up</b>.');
-      else if (tune.end === 'fall') tips.push(a.end === 'rise' ? 'Your voice went <b>up</b> at the end ↗. In this sentence it should go <b>down</b> ↘ on the last stressed word, to sound finished and sure.' : 'Your voice stayed <b>flat</b> at the end. Let it <b>fall</b> ↘ on the last stressed word.');
-      else tips.push(a.end === 'fall' ? 'Your voice went <b>down</b> at the end ↘. For a yes/no question, let it go <b>up</b> ↗ on the last word.' : 'Your voice stayed <b>flat</b> at the end. For this question, let it go <b>up</b> ↗ on the last word.');
-      if (a.range < 1.6) tips.push(`Your voice sounds quite <b>flat</b>. ${ES ? 'Spanish' : 'American English'} goes up and down more: make the <b>bold</b> words higher and louder.`);
       parts += 2;
       const wps = toks.length / Math.max(0.5, a.seconds);
-      if (wps < 1.5) { score += 1; tips.push('You spoke quite <b>slowly</b>. Try to keep up with the voice and link the words together.'); }
-      else if (wps > 5) { score += 1; tips.push('You spoke very <b>fast</b>. Slow down a little and give the bold words more time.'); }
-      else score += 2;
-      chart = `<div class="contour-wrap">${contourSvg(a, tune.end)}</div>
-        <p class="hint sc-key">Your voice melody, from start to end (up = higher). The arrow shows how the end should go: ${tune.end === 'rise' ? 'up ↗' : 'down ↘'}.</p>`;
+      score += wps < 1.5 || wps > 5 ? 1 : 2; // very slow or very fast
+      chart = MEL.chart(a, speaker, tune.end);
     }
     const pct = parts ? Math.round((score / parts) * 100) : null;
     const cls = pct >= 80 ? 'good' : pct >= 50 ? 'mid' : 'low';
     return { pct, html: `
       ${pct !== null ? `<div class="pscore ${cls}"><span class="pscore-num">${pct}%</span><span class="pscore-lbl">match with the model${pct >= 80 && points ? ` · +${points} points` : ''}</span></div>` : ''}
       ${wordsHtml}${chart}
-      ${tips.length ? `<ul class="ptips">${tips.map((t) => `<li>${t}</li>`).join('')}</ul>` : ''}
+      ${problem ? `<p class="hint">${problem}</p>` : ''}
       ${!haveSR ? '<p class="hint">Word checking works in Chrome and Edge. Here you can still compare your melody and play back your voice.</p>' : ''}` };
   }
 
-  return { core, wordsOf, FUNCTION, expectedTune, sentenceHtml, speak, listenOnce, stopMic, micBusy, micMessage, analyse, scoreTry,
+  return { core, wordsOf, FUNCTION, expectedTune, sentenceHtml, speak, listenOnce, stopMic, micBusy, micMessage, analyse, scoreTry, hearSpeaker: MEL.listen,
     hasSR: !!SR, canRecord, canSpeak };
   };
 })();

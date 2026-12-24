@@ -207,7 +207,7 @@
   $('voiceSel').addEventListener('change', () => { try { localStorage.setItem(VOICE_KEY, $('voiceSel').value); } catch (e) { /* ignore */ } });
 
   // Reads the sentence, lighting up each word as it is spoken. Resolves when the voice has finished.
-  function speak(text, box = '#sShow', rate = 0) {
+  function speak(text, box = '#sShow', rate = 0, onstart = null) {
     return new Promise((resolve) => {
       if (!canSpeak || !text) return resolve(0);
       speechSynthesis.cancel();
@@ -222,10 +222,17 @@
       const t0 = performance.now();
       let done = false;
       const end = () => { if (done) return; done = true; spans.forEach((s) => s.classList.remove('now')); resolve((performance.now() - t0) / 1000); };
+      if (onstart) u.onstart = onstart;
       u.onend = end; u.onerror = end;
       speechSynthesis.speak(u);
       setTimeout(end, 30000);
     });
+  }
+
+  // Reads the text while the microphone listens to the voice, for the speaker's line in the melody chart (melody.js).
+  async function speakAndHear(text, box, live) {
+    const ear = await MEL.listen({ key: `voice|${$('voiceSel').value}|${text}` });
+    try { return { ear, sec: live() ? await speak(text, box, 0, ear.begin) : 0 }; } finally { ear.end(); }
   }
 
   // ---------- microphone: recognition + recording ----------
@@ -396,7 +403,7 @@
     $('sResult').innerHTML = ''; $('sMine').classList.add('hidden');
     const along = $('alongBox').checked;
     const est = Math.max(2, wordsOf(cur.text).length * 0.45 * ($('slowBox').checked ? 1.4 : 1));
-    let r;
+    let r, ear = null;
     if (along) {
       go.textContent = '🗣️ Speak along now… (click to stop)';
       $('sStatus').textContent = 'Speak together with the voice.';
@@ -408,7 +415,8 @@
     } else {
       go.textContent = '👂 Listen…';
       $('sStatus').textContent = 'Listen to the voice…';
-      const modelSec = await speak(cur.text);
+      const model = await speakAndHear(cur.text, '#sShow', live), modelSec = model.sec;
+      ear = model.ear;
       if (!live()) return;
       go.textContent = '🎙️ Your turn! (click to stop)';
       $('sStatus').innerHTML = '<b>Your turn:</b> say the sentence now, the same way.';
@@ -427,7 +435,7 @@
     if (r.audio) { try { a = await analyse(r.audio); } catch (e) { console.warn('Analysis failed', e); } }
     if (!live()) return;
     $('sStatus').textContent = '';
-    const html = (await scoreTry(cur, r.heard, a, !!SR)).html;
+    const html = (await scoreTry(cur, r.heard, a, !!SR, ear && await ear.result())).html;
     if (live()) $('sResult').innerHTML = html;
   }
   // Stops a try that is going on and puts the button back.
@@ -526,92 +534,13 @@
     return cmp;
   }
 
-  // ---------- voice analysis: melody (pitch), liveliness, speed ----------
-  async function decode(url) {
-    const buf = await (await fetch(url)).arrayBuffer();
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Ctx();
-    try { return await ctx.decodeAudioData(buf); } finally { if (ctx.close) ctx.close(); }
-  }
-  function toMono16k(ab) {
-    const step = Math.max(1, Math.round(ab.sampleRate / 16000)), sr = ab.sampleRate / step;
-    const n = Math.floor(ab.length / step), x = new Float32Array(n), ch = ab.numberOfChannels;
-    for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < step; k++) s += d[i * step + k] || 0; x[i] += s / step / ch; } }
-    return { x, sr };
-  }
-  function pitchOf(x, start, len, sr) {
-    const minLag = Math.floor(sr / 400), maxLag = Math.floor(sr / 70);
-    if (start + len + maxLag >= x.length) return 0;
-    let e0 = 0; for (let i = 0; i < len; i++) e0 += x[start + i] * x[start + i];
-    if (e0 <= 1e-9) return 0;
-    let best = 0, bestLag = 0;
-    for (let lag = minLag; lag <= maxLag; lag++) {
-      let c = 0, e1 = 0;
-      for (let i = 0; i < len; i++) { const b = x[start + i + lag]; c += x[start + i] * b; e1 += b * b; }
-      const r = c / Math.sqrt(e0 * e1 || 1);
-      if (r > best) { best = r; bestLag = lag; }
-    }
-    return best > 0.5 ? sr / bestLag : 0;
-  }
-  function analyseSignal(x, sr) {
-    const hop = Math.round(sr * 0.02), win = Math.round(sr * 0.04);
-    const F = Math.max(0, Math.floor((x.length - win - Math.floor(sr / 70)) / hop));
-    const rms = new Float32Array(F);
-    for (let f = 0; f < F; f++) { let s = 0; for (let i = 0; i < win; i++) { const t = x[f * hop + i]; s += t * t; } rms[f] = Math.sqrt(s / win); }
-    let max = 0; rms.forEach((t) => { if (t > max) max = t; });
-    if (max < 0.003) return { quiet: true };
-    let a = 0, b = F - 1;
-    while (a < F && rms[a] < max * 0.08) a++;
-    while (b > a && rms[b] < max * 0.08) b--;
-    if (b - a < 10) return { quiet: true };
-    const pts = [];
-    for (let f = a; f <= b; f++) if (rms[f] > max * 0.12) { const p = pitchOf(x, f * hop, win, sr); if (p) pts.push({ t: (f - a) * hop / sr, hz: p }); }
-    if (pts.length < 8) return { quiet: false, seconds: (b - a) * hop / sr, pts: [], noPitch: true };
-    const hz = pts.map((p) => p.hz).sort((u, v) => u - v), med = hz[Math.floor(hz.length / 2)];
-    let st = pts.map((p) => ({ t: p.t, s: 12 * Math.log2(p.hz / med) })).filter((p) => Math.abs(p.s) < 9); // drop octave errors
-    st = st.map((p, i) => { const w = st.slice(Math.max(0, i - 2), i + 3).map((q) => q.s).sort((u, v) => u - v); return { t: p.t, s: w[Math.floor(w.length / 2)] }; });
-    const mean = st.reduce((p, q) => p + q.s, 0) / st.length;
-    const range = Math.sqrt(st.reduce((p, q) => p + (q.s - mean) * (q.s - mean), 0) / st.length);
-    // melody at the end: the last voiced stretch (about the last word), and the step into it
-    const runs = [];
-    st.forEach((p, i) => { if (!i || p.t - st[i - 1].t > 0.07) runs.push([]); runs[runs.length - 1].push(p); });
-    let last = runs.pop() || [];
-    let prev = runs.pop() || [];
-    if (last.length < 5 && prev.length) { last = prev.concat(last); prev = runs.pop() || []; }
-    const avg = (arr) => arr.reduce((p, q) => p + q.s, 0) / arr.length;
-    const n3 = Math.max(2, Math.min(4, Math.floor(last.length / 3)));
-    const inside = avg(last.slice(-n3)) - avg(last.slice(0, n3));
-    const step = prev.length >= 2 ? avg(last.slice(0, n3)) - avg(prev.slice(-n3)) : 0;
-    const endMove = inside + 0.5 * step;
-    const end = inside > 1 ? 'rise' : inside < -1 ? 'fall' : endMove > 1.5 ? 'rise' : endMove < -1.5 ? 'fall' : 'level';
-    return { seconds: (b - a) * hop / sr, pts: st, range, endMove, end };
-  }
-  async function analyse(url) { const { x, sr } = toMono16k(await decode(url)); return analyseSignal(x, sr); }
+  // ---------- voice analysis and the melody of both voices: melody.js ----------
+  const MEL = window.PEWE_MELODY, analyse = MEL.analyse;
   window.__peweShadowTest = { analyse, compareWords, expectedTune }; // for developer checks
 
-  let markerN = 0;
-  function contourSvg(a, want) {
-    const mid = 'ah' + (++markerN);
-    const W = 600, H = 120, P = 10;
-    const tMax = a.pts[a.pts.length - 1].t || 1;
-    const x = (t) => P + (W - 2 * P - 40) * (t / tMax), y = (s) => H / 2 - Math.max(-8, Math.min(8, s)) * (H / 2 - P) / 8;
-    const segs = []; let curSeg = [];
-    a.pts.forEach((p, i) => { if (i && p.t - a.pts[i - 1].t > 0.12) { segs.push(curSeg); curSeg = []; } curSeg.push(`${x(p.t).toFixed(1)},${y(p.s).toFixed(1)}`); });
-    segs.push(curSeg);
-    const ex = W - 30, ok = a.end === want;
-    const arrow = want === 'rise' ? `M${ex - 14},${H / 2 + 18} L${ex + 10},${H / 2 - 18}` : `M${ex - 14},${H / 2 - 18} L${ex + 10},${H / 2 + 18}`;
-    return `<svg class="contour" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Your voice's melody from start to end">
-      <line x1="${P}" x2="${W - 40}" y1="${H / 2}" y2="${H / 2}" class="c-mid"/>
-      ${segs.filter((s) => s.length > 1).map((s) => `<polyline points="${s.join(' ')}" class="c-line"/>`).join('')}
-      <path d="${arrow}" class="c-want${ok ? ' ok' : ''}" marker-end="url(#${mid})"/>
-      <defs><marker id="${mid}" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="c-head${ok ? ' ok' : ''}"/></marker></defs>
-    </svg>`;
-  }
-
-  async function scoreTry(s, heard, a, haveSR) {
+  async function scoreTry(s, heard, a, haveSR, speaker = null) { // speaker: what MEL.listen's result() gave
     const tune = expectedTune(s.text);
     const toks = wordsOf(s.text);
-    const tips = [];
     let score = 0, parts = 0;
     let wordsHtml = '';
     if (haveSR) {
@@ -620,32 +549,18 @@
       parts += 5; score += 5 * (got / toks.length) * (cmp.extra > 2 ? 0.9 : 1);
       wordsHtml = `<div class="s-show small">${toks.map((w, i) => `<span class="sw ${cmp.ok[i] ? 'hit' : 'miss'}">${esc(w)}</span>`).join(' ')}</div>
         <p class="hint">I heard: “${esc(heard || '…')}”</p>`;
-      const missed = toks.filter((w, i) => !cmp.ok[i]).map(core);
-      if (!heard) tips.push('I could not understand the sentence. Listen again, then say it a bit slower and clearer.');
-      else if (missed.length) {
-        tips.push(`Words I did not hear clearly: ${missed.map((w) => `<b>${esc(w)}</b>`).join(', ')}.`);
-        if (missed.some((w) => FUNCTION.has(w))) tips.push(ES ? 'Small words (de, la, que, en…) are short and quick in Spanish, but they are still said. Join them to the next word.' : 'Small words (to, the, a, of…) are short and quick in English, but they are still said. Link them to the next word.');
-      } else tips.push('✓ All the words were clear.');
     }
-    let chart = '';
-    if (a && a.quiet) tips.push('Your recording was very quiet. Move closer to the microphone and speak up.');
-    else if (a && a.noPitch) tips.push('I could not follow your voice melody. Speak a bit louder, in a quiet place.');
+    let chart = '', problem = '';
+    if (a && a.quiet) problem = 'Your recording was very quiet. Move closer to the microphone and speak up.';
+    else if (a && a.noPitch) problem = 'I could not follow your voice melody. Speak a bit louder, in a quiet place.';
     else if (a) {
       parts += 3;
       const endOk = a.end === tune.end || (tune.soft && a.end === 'level');
       score += 3 * (endOk ? 1 : a.end === 'level' ? 0.4 : 0);
-      if (endOk) tips.push(tune.soft ? '✓ Good: your voice stayed up, so the sentence sounds unfinished, as it should.' : `✓ Good melody at the end: your voice ${tune.end === 'rise' ? 'rose ↗' : 'fell ↘'}, as it should.`);
-      else if (tune.soft) tips.push('Your voice fell here ↘, so it sounds like the end. This part goes on: keep your voice <b>up</b>.');
-      else if (tune.end === 'fall') tips.push(a.end === 'rise' ? 'Your voice went <b>up</b> at the end ↗. In this sentence it should go <b>down</b> ↘ on the last stressed word, to sound finished and sure.' : 'Your voice stayed <b>flat</b> at the end. Let it <b>fall</b> ↘ on the last stressed word.');
-      else tips.push(a.end === 'fall' ? 'Your voice went <b>down</b> at the end ↘. For a yes/no question, let it go <b>up</b> ↗ on the last word.' : 'Your voice stayed <b>flat</b> at the end. For this question, let it go <b>up</b> ↗ on the last word.');
-      if (a.range < 1.6) tips.push(`Your voice sounds quite <b>flat</b>. ${ES ? 'Spanish' : 'American English'} goes up and down more: make the <b>bold</b> words higher and louder.`);
       parts += 2;
       const wps = toks.length / Math.max(0.5, a.seconds);
-      if (wps < 1.5) { score += 1; tips.push('You spoke quite <b>slowly</b>. Try to keep up with the voice and link the words together.'); }
-      else if (wps > 5) { score += 1; tips.push('You spoke very <b>fast</b>. Slow down a little and give the bold words more time.'); }
-      else score += 2;
-      chart = `<div class="contour-wrap">${contourSvg(a, tune.end)}</div>
-        <p class="hint sc-key">Your voice melody, from start to end (up = higher). The arrow shows how the end should go: ${tune.end === 'rise' ? 'up ↗' : 'down ↘'}.</p>`;
+      score += wps < 1.5 || wps > 5 ? 1 : 2; // very slow or very fast
+      chart = MEL.chart(a, speaker, tune.end);
     }
     const pct = parts ? Math.round((score / parts) * 100) : null;
     if (pct !== null) {
@@ -658,7 +573,7 @@
     return { pct, html: `
       ${pct !== null ? `<div class="pscore ${cls}"><span class="pscore-num">${pct}%</span><span class="pscore-lbl">match with the model${pct >= 80 ? ' · +10 points' : ''}</span></div>` : ''}
       ${wordsHtml}${chart}
-      ${tips.length ? `<ul class="ptips">${tips.map((t) => `<li>${t}</li>`).join('')}</ul>` : ''}
+      ${problem ? `<p class="hint">${problem}</p>` : ''}
       ${!haveSR ? '<p class="hint">Word checking needs Chrome or Edge.</p>' : ''}` };
   }
 
@@ -817,7 +732,7 @@
       else {
         let s = $('tSave').checked ? findSentence(text) : null;
         if ($('tSave').checked && !s) { s = { id: uid(), text: /[.!?,;:]$/.test(text) ? text : text + '.', added: todayKey(), tries: 0, best: 0, last: null }; db.sentences.push(s); day().newWords++; }
-        const res = await scoreTry(s || { text }, t.heard, t.a, !!SR);
+        const res = await scoreTry(s || { text }, t.heard, t.a, !!SR, t.speaker);
         run.results[run.i] = { pct: res.pct, audio: t.audio, html: res.html };
         $('tResult').innerHTML = res.html;
         $('tStatus').textContent = '';
@@ -839,7 +754,7 @@
   async function shadowOnce(text, box, status) {
     const along = $('alongBox').checked;
     const est = Math.max(2, wordsOf(text).length * 0.45 * ($('slowBox').checked ? 1.4 : 1));
-    let r;
+    let r, ear = null;
     if (along) {
       status('🗣️ <b>Speak along</b> with the voice now.');
       $('tDoneSpeak').classList.remove('hidden');
@@ -850,7 +765,8 @@
       $('tDoneSpeak').classList.add('hidden');
     } else {
       status('👂 Listen…');
-      const modelSec = await speak(text, box);
+      const model = await speakAndHear(text, box, () => run.active && !run.skipNow && !run.redoNow), modelSec = model.sec;
+      ear = model.ear;
       if (!run.active || run.skipNow || run.redoNow) { run.skipNow = false; return { skipped: true }; }
       status('🎙️ <b>Your turn:</b> say it now, the same way.');
       $('tDoneSpeak').classList.remove('hidden');
@@ -864,7 +780,7 @@
     let a = null;
     if (r.audio) { try { a = await analyse(r.audio); } catch (e) { console.warn('Analysis failed', e); } }
     if (!r.heard && a && a.quiet) return { skipped: true };
-    return { heard: r.heard, a, audio: r.audio };
+    return { heard: r.heard, a, audio: r.audio, speaker: ear && await ear.result() };
   }
   $('tPause').addEventListener('click', () => {
     if (!run.active) return;
@@ -1023,46 +939,6 @@
     return pieces;
   }
 
-  // ---- connected speech: how the sentence really sounds ----
-  const REDUCE = [
-    [/\bwant to\b/i, 'want to', 'wanna'], [/\bgoing to (?!the\b|a\b|school\b|work\b|bed\b)/i, 'going to', 'gonna'], [/\bgot to\b/i, 'got to', 'gotta'],
-    [/\bhave to\b/i, 'have to', 'hafta'], [/\bhas to\b/i, 'has to', 'hasta'], [/\bkind of\b/i, 'kind of', 'kinda'], [/\bsort of\b/i, 'sort of', 'sorta'],
-    [/\ba lot of\b/i, 'a lot of', 'a lotta'], [/\bout of\b/i, 'out of', 'outta'], [/\b(don't|do not) know\b/i, "don't know", 'dunno'],
-    [/\blet me\b/i, 'let me', 'lemme'], [/\bgive me\b/i, 'give me', 'gimme'], [/\bdid you\b/i, 'did you', 'didja'], [/\bwould you\b/i, 'would you', 'wouldja'],
-    [/\bcould you\b/i, 'could you', 'couldja'], [/\bdon't you\b/i, "don't you", 'doncha'], [/\bwhat do you\b/i, 'what do you', 'whaddaya'], [/\bgot you\b/i, 'got you', 'gotcha']
-  ];
-  const WEAK = { and: 'n', to: 'tə', of: 'əv', for: 'fər', can: 'kən', you: 'yə', your: 'yər', a: 'ə', the: 'thə', at: 'ət', from: 'frəm', was: 'wəz', are: 'ər' };
-  const VOWEL = /^[aeiou]/i;
-  function speechNotes(text) {
-    if (ES) {
-      // Spanish: linking between words, then the letters that sound different from English
-      if (!window.ES_PRON) return [];
-      const notes = window.ES_PRON.linkNotes(text);
-      return notes.concat(window.ES_PRON.soundTips(wordsOf(text), 5 - notes.length)).slice(0, 5);
-    }
-    const notes = [], low = clean(text).toLowerCase();
-    REDUCE.forEach(([re, from, to]) => { if (re.test(low)) notes.push(`<b>${esc(from)}</b> usually sounds like <span class="say">“${esc(to)}”</span> in fast American speech.`); });
-    const ws = wordsOf(text).map(core);
-    // flap T inside a word: water, better, city, little
-    const flap = [...new Set(ws.filter((w) => /[aeiouy]r?tt?(?=[aouy]|i(?!on)|e(?!s?$))/.test(w) && !/^(at|it|to)$/.test(w) && w.length > 3))].slice(0, 3);
-    if (flap.length) notes.push(`American T: in ${flap.map((w) => `<b>${esc(w)}</b>`).join(', ')} the <b>t</b> between vowels sounds like a quick soft <b>d</b> (<span class="say">“wa-der”</span> for water).`);
-    // across words: T + vowel (get it -> ge-dit), then other consonant + vowel links
-    const links = [];
-    for (let i = 0; i < ws.length - 1 && links.length < 3; i++) {
-      const a = ws[i], b = ws[i + 1];
-      if (!a || !b || !VOWEL.test(b) || /^(a|i)$/.test(a)) continue;
-      const B = b === 'i' ? 'I' : b;
-      if (/[aeiour]t$/.test(a)) links.push(`<b>${esc(a)} ${esc(B)}</b> → <span class="say">“${esc(a.slice(0, -1))}-d${esc(B)}”</span>`);
-      else if (/[bcdfgklmnprsvxz]$/.test(a) && !/'/.test(a)) links.push(`<b>${esc(a)}‿${esc(B)}</b>`);
-    }
-    if (links.length) notes.push(`Link the words, with no stop between them: ${links.join(', ')}.`);
-    const weak = [...new Set(ws.filter((w) => WEAK[w]))].filter((w) => !/^(a|the)$/.test(w)).slice(0, 4);
-    if (weak.length) notes.push(`Small words are short and weak: ${weak.map((w) => `<b>${esc(w)}</b> → <span class="say">${esc(WEAK[w])}</span>`).join(', ')}.`);
-    const drop = ws.find((w, i) => /^(just|next|must|last|first|most|don't|can't)$/.test(w) && ws[i + 1] && !VOWEL.test(ws[i + 1]));
-    if (drop) notes.push(`The <b>t</b> at the end of <b>${esc(drop)}</b> is often almost silent before a consonant.`);
-    return notes.slice(0, 5);
-  }
-  window.__peweShadowTest.speechNotes = speechNotes;
   window.__peweShadowTest.buildSentences = buildSentences;
   window.__peweShadowTest.parseTranscript = parseTranscript;
   window.__peweShadowTest.video = () => vid; // for developer checks
@@ -1143,7 +1019,8 @@
   // Sometimes YouTube stops sending the video (it loads for ever, or gives error 5), mostly after a jump far ahead.
   // Then the page loads the video again at this sentence, up to 3 times.
   const AD_NOTE = '📺 An ad is playing. Your sentence starts by itself right after it.';
-  function playPart(from, to, run) {
+  // onstart: called each time the sentence starts to run (again after an ad).
+  function playPart(from, to, run, onstart = null) {
     return new Promise((resolve) => {
       if (!yt || !yt.seekTo || (real.err && real.err !== STOPPED)) return resolve(false);
       showBlocked(0);
@@ -1213,6 +1090,7 @@
           } else if (st === 1 && t >= from - 1.5 && t < to) {
             if (!proof) {
               playing = true; pausedAt = 0; ad = false; waitNote('');
+              if (onstart) onstart();
               sound(t >= from - 0.08);
               return;
             }
@@ -1255,12 +1133,12 @@
     });
   }
   // One sentence: from the video, or read by the computer voice when the learner chose that (no video, no ads).
-  async function playSentence(k, run) {
+  async function playSentence(k, run, onstart = null) {
     const s = vid.sents[k];
-    if (!$('vVoice').checked) return playPart(s.start, s.end, run);
+    if (!$('vVoice').checked) return playPart(s.start, s.end, run, onstart);
     if (!canSpeak) return false;
     if (audioEl) audioEl.pause();
-    await speak(s.text, '#vShow', $('vSlow').checked ? 0.7 : 0.95);
+    await speak(s.text, '#vShow', $('vSlow').checked ? 0.7 : 0.95, onstart);
     return isRun(run);
   }
 
@@ -1968,7 +1846,6 @@
     $('vBar').style.width = Math.round((vid.results.filter(Boolean).length / vid.sents.length) * 100) + '%';
     $('vShow').innerHTML = sentenceHtml(s.text);
     $('vTune').innerHTML = `${expectedTune(s.text).why} <b>Bold</b> = stressed.`;
-    $('vNotes').innerHTML = speechNotes(s.text).map((n) => `<li>${n}</li>`).join('');
     const r = vid.results[vid.i];
     $('vResult').innerHTML = r && r.html ? r.html : '';
     $('vMine').disabled = !(r && r.audio);
@@ -2063,7 +1940,10 @@
         const k = vid.i, s = vid.sents[k];
         $('vResult').innerHTML = ''; $('vMine').disabled = true;
         go.textContent = '👂 Listen… (click to stop)'; $('vStatus').textContent = 'Listen to the speaker…';
-        const played = await playSentence(k, run);
+        const byVoice = $('vVoice').checked;
+        const ear = await MEL.listen({ video: !byVoice, key: byVoice ? `voice|${$('voiceSel').value}|${s.text}` : `${vid.id}|${s.start}|${s.end}` });
+        let played = false;
+        try { if (isRun(run)) played = await playSentence(k, run, ear.begin); } finally { ear.end(); }
         if (!isRun(run)) return;
         if (!played) { $('vStatus').textContent = real.err ? 'This video cannot be played here. See the box under it.' : 'The video did not start. Click ▶ on the video once, then try again.'; break; }
         go.textContent = '🎙️ Your turn! (click to stop)'; $('vStatus').innerHTML = '<b>Your turn:</b> say it now, the same way.';
@@ -2078,8 +1958,9 @@
         $('vStatus').textContent = 'Checking…';
         let a = null;
         if (r.audio) { try { a = await analyse(r.audio); } catch (err) { console.warn('Analysis failed', err); } }
+        const speaker = await ear.result();
         if (!isRun(run)) return;
-        const res = await scoreTry(findSentence(s.text) || { text: s.text }, r.heard, a, !!SR);
+        const res = await scoreTry(findSentence(s.text) || { text: s.text }, r.heard, a, !!SR, speaker);
         vid.results[k] = { pct: res.pct, audio: r.audio, html: res.html };
         saveVideo();
         if (!isRun(run)) return;

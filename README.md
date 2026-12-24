@@ -64,7 +64,7 @@ Every sentence comes with notes on **how it really sounds**:
 
 - **Intonation:** does the voice go up ↗ or down ↘ at the end, and why.
 - **Stress:** the important words are in **bold**. Say them louder, longer and higher.
-- **Connected speech:** *want to* → “wanna”, the American T in *water* → “wa-der”, words that link together (*pick‿it‿up*), and the short “weak” forms of small words.
+- **The melody chart:** the speaker's voice is the blue line and yours is the red one, so you see where to go up and down (on a computer).
 
 <p align="center">
   <img src="docs/images/shadow-video-dark.png" alt="A sentence with its intonation and connected-speech notes, in dark mode" width="720">
@@ -111,7 +111,7 @@ Listen to a word and write it. Learn new words, review old ones (weaker words co
 | 🎬 **Shadow a video** | Shadow real speakers from YouTube, sentence by sentence |
 | 📚 **Vocabulary** | Your own word library (type or say a word), meanings, IPA and stress, flashcards and a quiz |
 | ⭐ **Sentences** | Save sentences you like (paste, type or say them), listen, test yourself and review |
-| 🔁 **Shadow a sentence or text** | Repeat after a natural American voice, with a melody chart of your voice |
+| 🔁 **Shadow a sentence or text** | Repeat after a natural American voice, with a melody chart: the speaker's line and yours |
 | ⭐ **Favorites** | Your own sentences to practise again and again |
 | 🗣️ **Pronunciation** | IPA, syllables and stress for any word, with recording and feedback |
 | ✍️ **Dictation** | Listen-and-write practice with a spell check and daily scores |
@@ -242,7 +242,7 @@ Signed-in students' pronunciation data is saved in the `pron` field of their `us
   Or **Speak along** at the same time (with headphones). Voice choice and slow speed; Microsoft Edge has natural voices.
 - The page checks the words (Chrome/Edge speech recognition; same-sounding words count as right), the melody at the
   end (pitch from the recording), how lively the voice is, and the speed. It shows a match score, the words heard,
-  a melody chart and tips. 80% or more = 10 points.
+  a melody chart with two lines, the speaker's and yours (on a computer). 80% or more = 10 points.
 - **Shadow a text** – paste a text or import a .txt file. It is split into sentences (long ones are cut at commas;
   those parts should keep the voice up). The page then goes through them by itself: reads a sentence, records the
   learner, scores it, short break (2/4/7 s), next sentence. Pause, Repeat sentence, Skip, Stop, and "Done speaking" while
@@ -254,8 +254,7 @@ Signed-in students' pronunciation data is saved in the `pron` field of their `us
   Stored as `fav: true` on the sentence, so favorites are saved to the account too.
 - **Shadow a video** – paste a YouTube link. The caption helper (`worker/`) gets the video's English captions with
   their times; the page cuts them into sentences, plays each one from the video (YouTube player), records the learner
-  and scores the try. Each sentence shows its melody, stressed words and connected-speech notes (wanna, American T,
-  linking, weak forms). If the helper cannot get the captions, the learner pastes YouTube's "Show transcript" text instead.
+  and scores the try. Each sentence shows its melody and stressed words. If the helper cannot get the captions, the learner pastes YouTube's "Show transcript" text instead.
   *My videos* keeps the last 15 videos (`shad.videos`: id, title, sentences with times, current place, a score per sentence,
   round number and best round) so a student can continue, practise the weak sentences, or start over.
 - Signed-in students' data is saved in the `shad` field of their `users/{uid}` document.

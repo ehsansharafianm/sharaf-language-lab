@@ -28,6 +28,7 @@
   --shadow: 0 1px 0 rgba(19, 32, 59, 0.06), 0 10px 26px -12px rgba(19, 32, 59, 0.22);
   --btn-shadow: none;
   --voice: #c8102e;            /* red: the learner's own voice */
+  --speaker: #2468d6;          /* blue: the speaker's melody */
   --nav: #13203b;
   --fav: #fff6d6;              /* sun: favorites */
   --fav-ink: #8a6400;
@@ -57,6 +58,7 @@
   --letters: rgba(238, 242, 250, 0.045);
   --shadow: 0 1px 0 rgba(0, 0, 0, 0.3), 0 12px 28px -14px rgba(0, 0, 0, 0.7);
   --voice: #ff4d64;
+  --speaker: #6ea8ff;
   --nav: #eef2fa;
   --fav: #2b2610;
   --fav-ink: #ffd34d;
@@ -467,13 +469,18 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: .
 .big-go { font-size: 1.1rem; padding: 14px 28px; margin-top: 6px; }
 .s-status { min-height: 1.5em; font-weight: 600; margin: 10px 0 0; }
 .contour-wrap { margin: 10px 0 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 6px; }
-.contour { display: block; width: 100%; height: 120px; }
+.contour { display: block; width: 100%; height: 170px; }
 .contour .c-mid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 4; }
-.contour .c-line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.contour .c-want { fill: none; stroke: var(--bad); stroke-width: 3; vector-effect: non-scaling-stroke; }
-.contour .c-want.ok { stroke: var(--good); }
-.contour .c-head { fill: var(--bad); }
-.contour .c-head.ok { fill: var(--good); }
+.contour polyline, .contour .c-want { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.contour .c-sp { stroke: var(--speaker); stroke-width: 7; opacity: .55; } /* the speaker: a wide band to follow */
+.contour .c-me { stroke: var(--voice); stroke-width: 3; }                  /* the learner: a thin line on top */
+.contour .c-want { stroke: var(--muted); stroke-width: 3; }
+.mel-key { display: flex; gap: 18px; justify-content: center; padding: 2px 0 4px; font-size: .92rem; font-weight: 600; }
+.mel-key span { display: inline-flex; align-items: center; gap: 7px; }
+.mel-key span::before { content: ""; width: 24px; border-radius: 4px; }
+.mel-key .k-sp::before { height: 7px; background: var(--speaker); opacity: .55; }
+.mel-key .k-me::before { height: 3px; background: var(--voice); }
+.mel-note { text-align: center; font-size: .9rem; color: var(--muted); padding: 2px 6px 6px; }
 .s-text { font-weight: 500; }
 #tText, #fText, .f-edit { display: block; width: 100%; padding: 12px 14px; font: inherit; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
 .f-edit-note { display: block; width: 100%; margin-top: 8px; padding: 9px 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
@@ -501,9 +508,6 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: .
 .video-wrap iframe, .video-wrap > div { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .v-title { margin: 0; font-size: 1.05rem; min-width: 0; overflow-wrap: anywhere; }
 .v-list { max-height: 320px; overflow-y: auto; }
-.cs-notes { margin: 0 0 10px; padding-left: 20px; color: var(--text); font-size: .92rem; }
-.cs-notes li { margin: 3px 0; }
-.cs-notes .say { font-style: italic; color: var(--accent); }
 .paste-box { margin-top: 6px; }
 .paste-box summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 #vPaste { display: block; width: 100%; padding: 12px 14px; font: inherit; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }

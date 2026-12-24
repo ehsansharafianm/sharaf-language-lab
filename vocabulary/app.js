@@ -825,7 +825,9 @@
     try {
       ui.go.textContent = '👂 Listen… (click to stop)'; status('Listen to the voice…');
       const est = Math.max(2, SC.wordsOf(it.text).length * 0.45 * (rate() < 0.9 ? 1.4 : 1));
-      const modelSec = await SC.speak(it.text, { box: ui.box, voice: voice(), rate: rate() });
+      const v = voice(), ear = await SC.hearSpeaker({ key: `voice|${v ? v.name : ''}|${it.text}` }); // for the speaker's line in the chart
+      let modelSec = 0;
+      try { if (!stopped) modelSec = await SC.speak(it.text, { box: ui.box, voice: v, rate: rate(), onstart: ear.begin }); } finally { ear.end(); }
       if (stopped) return null;
       ui.go.textContent = '🎙️ Your turn! (click when done)'; status('<b>Your turn:</b> say it now, the same way.');
       const r = await SC.listenOnce(Math.max(modelSec, est) * 2 + 4);
@@ -835,7 +837,7 @@
       status('Checking…');
       let a = null;
       if (r.audio) { try { a = await SC.analyse(r.audio); } catch (e) { console.warn('Analysis failed', e); } }
-      const res = await SC.scoreTry({ text: it.text }, r.heard, a, SC.hasSR, POINTS);
+      const res = await SC.scoreTry({ text: it.text }, r.heard, a, SC.hasSR, POINTS, await ear.result());
       status('');
       if (r.audio) { if (voices[it.id]) { URL.revokeObjectURL(voices[it.id]); if (window.PEWE_LOUD) window.PEWE_LOUD.drop(voices[it.id]); } voices[it.id] = r.audio; }
       if (ui.mine) { ui.mine.disabled = !voices[it.id]; ui.mine.title = voices[it.id] ? 'Hear your last try' : 'Say the sentence first'; }
