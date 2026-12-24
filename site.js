@@ -178,6 +178,61 @@
     } catch (e) { LOG('audio session error: ' + (e && e.message)); }
   }
   window.PEWE_AUDIO_SESSION = audioSession;
+
+  // ---------- "My voice" as loud as the speaker ----------
+  // The microphone records without automatic volume (the melody and stress scores need the natural sound), so a
+  // recording is much quieter than a video or the computer voice. PEWE_LOUD.prepare(url) makes a louder copy for
+  // listening: the speech is brought to one level (pauses do not count) and peaks are held back, so nothing crackles.
+  // PEWE_LOUD.of(url) gives that copy, or the recording itself while the copy is not ready. Scores use the original.
+  var LOUD = { speech: 0.16, peak: 0.89, most: 20 }; // speech about -16 dB, peaks under -1 dB, at most 20 times louder
+  var louder = {};
+  function levelOf(x, sr) { // loudness of the speech alone (0 = no speech found)
+    var n = Math.max(1, Math.round(sr * 0.03)), p = [], top = 0, i, j, e;
+    for (i = 0; i + n <= x.length; i += n) { e = 0; for (j = i; j < i + n; j++) e += x[j] * x[j]; e /= n; p.push(e); }
+    top = p.slice().sort(function (a, b) { return b - a; })[Math.floor(p.length * 0.05)] || 0;
+    var sum = 0, k = 0;
+    p.forEach(function (v) { if (v > top * 0.03) { sum += v; k++; } });
+    return k ? Math.sqrt(sum / k) : 0;
+  }
+  function makeLoud(x, sr) {
+    var level = levelOf(x, sr);
+    if (level < 0.0005) return null; // silence: leave it
+    var g = Math.min(LOUD.most, LOUD.speech / level), n = Math.max(1, Math.round(sr * 0.002)), m = Math.ceil(x.length / n) + 1, hold = new Float32Array(m), i, j;
+    for (i = 0; i < m; i++) { var top = 0; for (j = i * n; j < Math.min(x.length, (i + 1) * n); j++) top = Math.max(top, Math.abs(x[j]) * g); hold[i] = top > LOUD.peak ? LOUD.peak / top : 1; }
+    // turn down a little before a peak and back up slowly after it
+    var up = 1 - Math.exp(-2 / 60);
+    for (i = 1; i < m; i++) hold[i] = Math.min(hold[i], hold[i - 1] + (1 - hold[i - 1]) * up);
+    for (i = m - 2; i >= 0; i--) hold[i] = Math.min(hold[i], hold[i + 1] + 0.2);
+    var y = new Float32Array(x.length);
+    for (i = 0; i < x.length; i++) { var b = Math.floor(i / n), f = i / n - b; y[i] = Math.max(-0.98, Math.min(0.98, x[i] * g * (hold[b] * (1 - f) + hold[Math.min(m - 1, b + 1)] * f))); }
+    return y;
+  }
+  function wavOf(x, sr) {
+    var d = new DataView(new ArrayBuffer(44 + x.length * 2)), w = function (o, t) { for (var i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); d.setUint32(4, 36 + x.length * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, sr, true); d.setUint32(28, sr * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, x.length * 2, true);
+    for (var i = 0; i < x.length; i++) d.setInt16(44 + i * 2, Math.round(x[i] * 32767), true);
+    return new Blob([d.buffer], { type: 'audio/wav' });
+  }
+  window.PEWE_LOUD = {
+    levelOf: levelOf,
+    of: function (url) { return louder[url] || url; },
+    prepare: function (url) {
+      var Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!url || !Off || louder[url]) return Promise.resolve(url);
+      return fetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+        var c = new Off(1, 1, 24000);
+        return new Promise(function (ok, no) { var p = c.decodeAudioData(buf, ok, no); if (p && p.catch) p.catch(no); });
+      }).then(function (a) {
+        var x = new Float32Array(a.length), c, i, ch;
+        for (c = 0; c < a.numberOfChannels; c++) { ch = a.getChannelData(c); for (i = 0; i < ch.length; i++) x[i] += ch[i] / a.numberOfChannels; }
+        var y = makeLoud(x, a.sampleRate);
+        if (y) louder[url] = URL.createObjectURL(wavOf(y, a.sampleRate));
+        return louder[url] || url;
+      }).catch(function (e) { console.warn('Louder copy failed', e); return url; });
+    },
+    drop: function (url) { if (louder[url]) { URL.revokeObjectURL(louder[url]); delete louder[url]; } }
+  };
   // Only one listener at a time. When listening ends it is always fully let go (abort): an iPhone that is still
   // holding the microphone hears nothing the next time, and keeps the speaker quiet (no sound for "Listen").
   var listening = null;

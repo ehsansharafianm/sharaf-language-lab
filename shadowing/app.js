@@ -267,7 +267,7 @@
           stream = await navigator.mediaDevices.getUserMedia({ audio: { autoGainControl: false, noiseSuppression: true, echoCancellation: true } });
           rec = new MediaRecorder(stream);
           rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-          rec.onstop = () => { if (chunks.length) audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); recDone = true; finish(); };
+          rec.onstop = () => { if (chunks.length) { audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); if (window.PEWE_LOUD) window.PEWE_LOUD.prepare(audio); } recDone = true; finish(); };
           rec.start();
         } catch (e) { return resolve({ heard: '', audio: null, error: 'not-allowed' }); }
       }
@@ -418,7 +418,7 @@
     running = false;
     go.classList.remove('on'); go.textContent = '🔁 Listen, then repeat again';
     $('sStatus').textContent = '';
-    if (lastAudio) URL.revokeObjectURL(lastAudio);
+    if (lastAudio) { URL.revokeObjectURL(lastAudio); if (window.PEWE_LOUD) window.PEWE_LOUD.drop(lastAudio); }
     lastAudio = r.audio;
     $('sMine').classList.toggle('hidden', !r.audio);
     if (r.error && !r.heard && micMessage(r.error)) { $('sResult').innerHTML = `<p class="feedback wrong">${esc(micMessage(r.error))}</p>`; return; }
@@ -440,7 +440,8 @@
     $('sStatus').textContent = ''; $('tDoneSpeak').classList.add('hidden');
   }
   let audioEl = null;
-  $('sMine').addEventListener('click', () => { if (!lastAudio) return; if (audioEl) audioEl.pause(); audioEl = new Audio(lastAudio); audioEl.play().catch(() => {}); });
+  const loud = (url) => (window.PEWE_LOUD ? window.PEWE_LOUD.of(url) : url); // my voice, as loud as the speaker (site.js)
+  $('sMine').addEventListener('click', () => { if (!lastAudio) return; if (audioEl) audioEl.pause(); audioEl = new Audio(loud(lastAudio)); audioEl.play().catch(() => {}); });
   // Next sentence: open it, read it, and wait for the learner to repeat it.
   $('sNext').addEventListener('click', () => {
     const s = queue.shift(); if (!s) return;
@@ -737,7 +738,7 @@
     $('tBar').style.width = Math.round((run.results.filter((x) => x).length / run.list.length) * 100) + '%';
     $('tPause').textContent = run.paused ? '▶ Resume' : '⏸ Pause';
   }
-  function playAudio(url) { if (!url) return; if (audioEl) audioEl.pause(); audioEl = new Audio(url); audioEl.play().catch(() => {}); }
+  function playAudio(url) { if (!url) return; if (audioEl) audioEl.pause(); audioEl = new Audio(loud(url)); audioEl.play().catch(() => {}); }
   // Practise sentence k again: during a run it jumps there; after the run it does just that one, then returns to the results.
   function redoSentence(k) {
     run.results[k] = null; run.open = null;

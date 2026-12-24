@@ -837,7 +837,7 @@
       if (r.audio) { try { a = await SC.analyse(r.audio); } catch (e) { console.warn('Analysis failed', e); } }
       const res = await SC.scoreTry({ text: it.text }, r.heard, a, SC.hasSR, POINTS);
       status('');
-      if (r.audio) { if (voices[it.id]) URL.revokeObjectURL(voices[it.id]); voices[it.id] = r.audio; }
+      if (r.audio) { if (voices[it.id]) { URL.revokeObjectURL(voices[it.id]); if (window.PEWE_LOUD) window.PEWE_LOUD.drop(voices[it.id]); } voices[it.id] = r.audio; }
       if (ui.mine) { ui.mine.disabled = !voices[it.id]; ui.mine.title = voices[it.id] ? 'Hear your last try' : 'Say the sentence first'; }
       if (res.pct !== null) {
         const cur = db.sents.find((x) => x.id === it.id) || it;
@@ -859,7 +859,7 @@
     if (!url) return;
     if (canSpeak) speechSynthesis.cancel();
     if (playing) playing.pause();
-    playing = new Audio(url); playing.play().catch(() => {});
+    playing = new Audio(window.PEWE_LOUD ? window.PEWE_LOUD.of(url) : url); playing.play().catch(() => {});
   }
   const sentenceBox = (it) => (SC ? SC.sentenceHtml(it.text) : esc(it.text));
 

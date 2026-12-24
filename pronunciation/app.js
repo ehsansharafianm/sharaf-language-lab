@@ -233,7 +233,7 @@
   }
   if (canSpeak) speechSynthesis.addEventListener('voiceschanged', () => { const n = document.querySelector('.voice-note'); if (n) n.innerHTML = voiceNote(); });
   let audioEl = null;
-  function playUrl(url) { if (audioEl) audioEl.pause(); audioEl = new Audio(url); audioEl.play().catch(() => {}); }
+  function playUrl(url) { if (audioEl) audioEl.pause(); audioEl = new Audio(window.PEWE_LOUD ? window.PEWE_LOUD.of(url) : url); audioEl.play().catch(() => {}); }
 
   // ---------- microphone: speech recognition + recording ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -264,7 +264,7 @@
           stream = await navigator.mediaDevices.getUserMedia({ audio: { autoGainControl: false, noiseSuppression: true, echoCancellation: true } });
           rec = new MediaRecorder(stream);
           rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-          rec.onstop = () => { if (chunks.length) audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); recDone = true; if (!recog) finish(); else if (recogEnded) finish(); };
+          rec.onstop = () => { if (chunks.length) { audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); if (window.PEWE_LOUD) window.PEWE_LOUD.prepare(audio); } recDone = true; if (!recog) finish(); else if (recogEnded) finish(); };
           rec.start();
         } catch (e) {
           recDone = true;

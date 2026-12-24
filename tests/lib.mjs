@@ -8,10 +8,10 @@ const CHROMES = [
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'
 ].filter(Boolean);
 
-export function launch() {
+export function launch(extra = []) {
   const executablePath = CHROMES.find((p) => existsSync(p));
   if (!executablePath) throw new Error('Google Chrome not found. Set CHROME_PATH.');
   // GitHub's Linux machines do not allow Chrome's own sandbox.
   const args = process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-  return puppeteer.launch({ executablePath, headless: true, args });
+  return puppeteer.launch({ executablePath, headless: true, args: [...args, ...extra] });
 }

@@ -125,7 +125,7 @@
           stream = await navigator.mediaDevices.getUserMedia({ audio: { autoGainControl: false, noiseSuppression: true, echoCancellation: true } });
           rec = new MediaRecorder(stream);
           rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-          rec.onstop = () => { if (chunks.length) audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); recDone = true; finish(); };
+          rec.onstop = () => { if (chunks.length) { audio = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); if (window.PEWE_LOUD) window.PEWE_LOUD.prepare(audio); } recDone = true; finish(); };
           rec.start();
         } catch (e) { return resolve({ heard: '', audio: null, error: 'not-allowed' }); }
       }
